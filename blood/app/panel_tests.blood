@@ -55,7 +55,7 @@ priv fn click_at(mut w: ui.Scene<Msg>, mut state: State, x: f32, y: f32) {
 }
 
 test "every preference is applied at once and saved" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
         let w = scene()
         let state = State {}
         turn(mut w, mut state)?
@@ -75,7 +75,7 @@ test "every preference is applied at once and saved" {
 }
 
 test "pinning is saved, asks for a restart and leaves the running window alone" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
         let w = scene()
         let state = State { home: .Windowed }
         ctrl_comma(mut w, mut state)
@@ -108,7 +108,7 @@ test "without layer-shell the panel explains that pinned mode is unavailable and
 }
 
 test "a rejected save restores the previous values and says so" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(BROKEN_PREFS), Players.Silent } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(BROKEN_PREFS), Players.Silent, Covers.None } {
         std.sys.Fs.make_dir_all("/cfg")?
         std.sys.write_text("/cfg/file", "not a folder")?
         let w = scene()

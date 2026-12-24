@@ -39,7 +39,7 @@ Run on Fedora 44 with COSMIC 1.10 on Wayland, after building the RPM or with `np
 - [ ] Tab through the card in fullscreen: all visible controls are reachable with a visible focus ring. `Esc` still leaves fullscreen; the context menu and settings panel still work.
 - [ ] With two browsers open, start playback in one: it wins the card. Pause both: the most recently active one stays. Close the last browser: the card disappears.
 - [ ] Play Spotify, Rhythmbox or mpv only, with every browser closed: no card appears, even in fullscreen.
-- [ ] A track with a local cover shows it; a track without cover shows the placeholder, never a broken-image icon. Change tracks: the cover is replaced. A remote `http(s)` cover loads.
+- [ ] A track with a local cover shows it; a track without cover shows the placeholder, never a broken-image icon. Change tracks: the cover is replaced. A remote `http(s)` cover loads (Blood version: from a public server with TLS 1.3; the placeholder shows until it arrives, and the clock keeps ticking meanwhile).
 - [ ] Enter fullscreen while a track is already playing: the first frame is already populated, not blank.
 - [ ] Turn **Mostrar o que está tocando** off: the card hides immediately. Run `busctl --user monitor` and confirm the app no longer reads MPRIS or polls position; no `Properties.Get`/`GetAll` calls for `org.mpris.MediaPlayer2` appear while it is off.
 - [ ] Turn the toggle back on: the card repopulates without restarting the app.

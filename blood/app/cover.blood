@@ -11,17 +11,35 @@ fn forget_cover(mut s: State, source: str) {
     s.cover_serial += 1
 }
 
-pub fn load_cover(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Fs, std.sys.Stdio } {
+pub fn load_cover(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Fs, std.sys.Stdio, Covers } {
+    show_cover_of_track(mut w, mut s)
+    take_downloads(mut w, mut s)
+}
+
+priv fn show_cover_of_track(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Fs, std.sys.Stdio, Covers } {
     let shown = s.players.current()
     let source = if shown is .Some(now) { source_of(now) } else { "" }
     if source == s.cover_source { return }
     forget_cover(mut s, source)
     let .Some(now) = move shown else { return }
     let .Some(art) = flipclock.domain.artwork_ref(now.art_url) else { return }
-    let .Local(path) = move art else { return }
-    let cover = read_cover(path)
-    if cover is .None { std.sys.Stdio.eprintln("flipclock: não foi possível carregar a capa da faixa") }
-    ui.dispatch_with(mut w, mut s, .CoverLoaded(source, move cover), draw, on)
+    match move art {
+        .Remote(url) => Covers.fetch(source, url)
+        .Local(path) => {
+            let cover = read_cover(path)
+            if cover is .None { std.sys.Stdio.eprintln("flipclock: não foi possível carregar a capa da faixa") }
+            ui.dispatch_with(mut w, mut s, .CoverLoaded(source, move cover), draw, on)
+        }
+    }
+}
+
+priv fn take_downloads(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Stdio, Covers } {
+    while Covers.fetched() is .Some(result) {
+        if result.source != s.cover_source { continue }
+        let FetchedCover { source, cover, failure } = move result
+        if cover is .None { std.sys.Stdio.eprintln("flipclock: não foi possível carregar a capa da faixa: $failure") }
+        ui.dispatch_with(mut w, mut s, .CoverLoaded(move source, move cover), draw, on)
+    }
 }
 
 priv fn read_cover(path: str) -> Option<flipclock.domain.Cover> needs { std.sys.Fs } {

@@ -1,0 +1,120 @@
+namespace flipclock.app
+
+priv const COVER_DEADLINE_MS: u64 = 10_000
+priv const COVER_REDIRECTS: u32 = 5
+
+pub struct CoverError {
+    pub reason: str
+}
+
+pub enum CoverOrder {
+    Fetch(str, str),
+    Stop,
+}
+
+pub struct FetchedCover {
+    pub source: str
+    pub cover: Option<flipclock.domain.Cover> = .None
+    pub failure: str = ""
+}
+
+pub service Covers default Covers.None {
+    fn fetch(source: str, url: str);
+    fn fetched() -> Option<FetchedCover>;
+}
+
+pub layer Covers.None: Covers {
+    fn fetch(source: str, url: str) {}
+
+    fn fetched() -> Option<FetchedCover> {
+        .None
+    }
+}
+
+pub layer Covers.Link(orders: view std.sync.Channel<CoverOrder>, results: view std.sync.Channel<FetchedCover>): Covers {
+    fn fetch(source: str, url: str) {
+        let _ = orders.try_send(.Fetch(source.clone(), url.clone()))
+    }
+
+    fn fetched() -> Option<FetchedCover> {
+        match results.try_recv() {
+            .Ok(result) => .Some(move result)
+            .Err(_) => .None
+        }
+    }
+}
+
+pub fn serve_covers(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) -> bool needs { http.Client, std.sys.Clock } {
+    let source = ""
+    let url = ""
+    while orders.try_recv() is .Ok(order) {
+        match move order {
+            .Fetch(next_source, next_url) => {
+                source = move next_source
+                url = move next_url
+            }
+            .Stop => return false
+        }
+    }
+    if url.is_empty() { return true }
+    let result = try {
+        let cover = download_cover(url)?
+        FetchedCover { source: source.clone(), cover: .Some(move cover) }
+    } catch {
+        CoverError { reason } => FetchedCover { source: source.clone(), failure: reason.clone() }
+    }
+    let _ = results.try_send(move result)
+    true
+}
+
+pub fn run_downloader(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) needs { http.Client, std.sys.Clock } {
+    while serve_covers(orders, results) { std.time.sleep(std.time.millis(IDLE_MS)) }
+}
+
+pub fn cover_client_config() -> http.ClientFetchConfig {
+    http.ClientFetchConfig.default().with_allow_http(true)
+}
+
+pub fn download_cover(url: str) -> flipclock.domain.Cover needs { http.Client, std.sys.Clock } fails { CoverError } {
+    let timeout = http.ClientTimeout { total_ms: COVER_DEADLINE_MS }
+    let request = http.ClientRequest.get(url).with_timeout(timeout).with_max_response_bytes(flipclock.domain.MAX_ARTWORK_BYTES)
+    let budget = http.BackoffOptions { attempts: 1, deadline_ms: .Some(COVER_DEADLINE_MS) }
+    let redirects = http.RedirectConfig { max_redirects: COVER_REDIRECTS }
+    let response = try {
+        http.execute_with_retry_and_redirects(request, http.RetryConfig.backoff(budget), redirects)?.filter_status_ok()?
+    } catch {
+        http.ClientError.Request { kind } => fail CoverError { reason: request_refusal(kind) }
+        http.ClientError.Response { status, kind } => fail CoverError { reason: response_refusal(status, kind) }
+    }
+    let .Some(cover) = flipclock.domain.cover_from_bytes(response.bytes()) else {
+        fail CoverError { reason: "o conteúdo não é uma imagem utilizável" }
+    }
+    move cover
+}
+
+priv fn request_refusal(kind: http.RequestError) -> str {
+    match kind {
+        .Tls { .. } => "a conexão segura foi recusada"
+        .Timeout { .. } => "o tempo limite acabou"
+        .Downgrade { .. } => "o redirecionamento para http foi recusado"
+        .TooManyRedirects { .. } => "houve redirecionamentos demais"
+        .InvalidUrl { .. } => "o endereço foi recusado"
+        .BadRedirect { .. } => "o endereço foi recusado"
+        .Insecure => "o endereço foi recusado"
+        .InvalidHeader { .. } => "o endereço foi recusado"
+        .Connect { .. } => "não foi possível conectar"
+        .Dns { .. } => "o nome do servidor não foi encontrado"
+        .Cancelled => "o download foi cancelado"
+        .Transport { .. } => "a transferência falhou"
+        .BodyRead { .. } => "a transferência falhou"
+    }
+}
+
+priv fn response_refusal(status: u16, kind: http.ResponseError) -> str {
+    match kind {
+        .Status => "o servidor respondeu $status"
+        .BodyTooLarge { .. } => "a imagem passa do tamanho máximo"
+        .Decode { .. } => "a resposta não pôde ser lida"
+        .Malformed { .. } => "a resposta não pôde ser lida"
+    }
+}

@@ -1,0 +1,80 @@
+namespace flipclock.app
+
+priv const ART_URL: str = "https://music.test/cover.jpg"
+
+priv fn png(shade: u8) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for _i in 0..64 {
+        for c in [shade, shade, shade, 255] { pixels.push(c) }
+    }
+    image.png_encode(image.Image { w: 8, h: 8, pixels })?
+}
+
+test "a remote cover is downloaded once, with a size and a time limit" {
+    provide { std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/cover.jpg" }, 200, png(90)?)
+
+        let cover = download_cover(ART_URL)?
+
+        assert cover.pixels[(76 * flipclock.domain.COVER_PX + 76) * 4] == 90
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].max_response_bytes == 4_194_304
+        assert sent[0].timeout.total_ms == 10_000
+    }
+}
+
+priv fn zeros(count: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(count)
+    for _i in 0..count { out.push(0) }
+    out
+}
+
+priv fn failure_of(url: str) -> str needs { http.Client, std.sys.Clock } {
+    try {
+        let _ = download_cover(url)?
+        ""
+    } catch {
+        CoverError { reason } => reason.clone()
+    }
+}
+
+priv fn redirect(path: str, location: str) needs { http.ClientStubCtrl } {
+    let headers = http.ClientHeaders.new()
+    headers.set("Location", location) ?? ()
+    http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: path.clone() }, 302, move headers, []))
+}
+
+test "each failed download names what was refused" {
+    provide { std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/missing", 404, "no")
+        http.ClientStubCtrl.on_get("/text", 200, "not an image")
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/slow" }, .Timeout { phase: .Total })
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/expired" }, .Tls { kind: .BadCert, detail: "Expired" })
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/huge" }, 200, zeros(4_194_305))
+
+        assert failure_of("https://music.test/missing") == "o servidor respondeu 404"
+        assert failure_of("https://music.test/text") == "o conteúdo não é uma imagem utilizável"
+        assert failure_of("https://music.test/slow") == "o tempo limite acabou"
+        assert failure_of("https://music.test/expired") == "a conexão segura foi recusada"
+        assert failure_of("https://music.test/huge") == "a imagem passa do tamanho máximo"
+    }
+}
+
+test "a redirect is followed only to http or https and never downgrades" {
+    provide { std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        redirect("/moved", "https://cdn.test/final")
+        redirect("/file", "file:///etc/passwd")
+        redirect("/ftp", "ftp://cdn.test/final")
+        redirect("/downgrade", "http://cdn.test/final")
+        redirect("/loop", "/loop")
+        http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/final" }, 200, png(40)?)
+
+        assert failure_of("https://music.test/moved") == ""
+        assert failure_of("https://music.test/file") == "o endereço foi recusado"
+        assert failure_of("https://music.test/ftp") == "o endereço foi recusado"
+        assert failure_of("https://music.test/downgrade") == "o redirecionamento para http foi recusado"
+        assert failure_of("https://music.test/loop") == "houve redirecionamentos demais"
+        for sent in http.ClientStubCtrl.requests() { assert sent.url.starts_with("https://") }
+    }
+}

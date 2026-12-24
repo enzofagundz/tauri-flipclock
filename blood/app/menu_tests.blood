@@ -186,7 +186,7 @@ test "Configurações opens the settings panel and closes the menu" {
 }
 
 test "Fixar saves the flipped preference and warns that it needs a restart" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent, Covers.None } {
         for pinned in [false, true] {
             let state = timed()
             state.settings = flipclock.domain.Settings { pinned }

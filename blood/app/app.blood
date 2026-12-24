@@ -244,7 +244,7 @@ priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
     if s.home == .Windowed { cmds.fullscreen() }
 }
 
-pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players } fails { std.sys.IoError } {
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players, Covers } fails { std.sys.IoError } {
     if s.save_requested {
         s.save_requested = false
         try { SettingsStore.save(s.settings)? } catch {

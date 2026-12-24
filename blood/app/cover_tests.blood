@@ -28,7 +28,7 @@ priv fn art_box() -> ui.Id {
     ui.key("root").child("face").child("below").child("now-playing").child("cover")
 }
 
-priv fn hear(mut w: ui.Scene<Msg>, mut s: State, reports: std.sync.Channel<flipclock.domain.PlayersReport>, move report: flipclock.domain.PlayersReport) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players } fails { std.sys.IoError } {
+priv fn hear(mut w: ui.Scene<Msg>, mut s: State, reports: std.sync.Channel<flipclock.domain.PlayersReport>, move report: flipclock.domain.PlayersReport) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players, Covers } fails { std.sys.IoError } {
     let _ = reports.try_send(move report)
     turn(mut w, mut s)?
 }
@@ -38,7 +38,7 @@ test "the cover of a local file is loaded once per track and changes with it" {
     defer std.sync.Channel.release(move reports)
     let orders = std.sync.Channel<ReaderOrder>.new(0)
     defer std.sync.Channel.release(move orders)
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.None } {
         let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
         let state = State { fullscreen: true }
         turn(mut w, mut state)?
@@ -65,7 +65,7 @@ test "without a usable cover the card keeps the placeholder and the failure is l
     defer std.sync.Channel.release(move reports)
     let orders = std.sync.Channel<ReaderOrder>.new(0)
     defer std.sync.Channel.release(move orders)
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.None } {
         let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
         let state = State { fullscreen: true }
         turn(mut w, mut state)?
@@ -85,8 +85,6 @@ test "without a usable cover the card keeps the placeholder and the failure is l
         assert art_shade(state) == -1
         hear(mut w, mut state, reports, with_art("Folder", "file:///tmp"))?
         assert art_shade(state) == -1
-        hear(mut w, mut state, reports, with_art("Remote", "https://music.test/cover.jpg"))?
-        assert art_shade(state) == -1
     }
 }
 
@@ -105,7 +103,7 @@ test "turning Now Playing off drops the cover" {
     defer std.sync.Channel.release(move reports)
     let orders = std.sync.Channel<ReaderOrder>.new(0)
     defer std.sync.Channel.release(move orders)
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.None } {
         let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
         let state = State { fullscreen: true }
         turn(mut w, mut state)?
@@ -124,7 +122,7 @@ test "an uploaded cover is drawn in the card at the size of the scale" {
     defer std.sync.Channel.release(move reports)
     let orders = std.sync.Channel<ReaderOrder>.new(0)
     defer std.sync.Channel.release(move orders)
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.None } {
         let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
         let state = State { fullscreen: true }
         turn(mut w, mut state)?
@@ -144,5 +142,154 @@ test "an uploaded cover is drawn in the card at the size of the scale" {
         w.invalidate()
         let _ = screen_text(mut w, state)
         assert rect(w, art_box().child("art")).w == 76.0
+    }
+}
+
+priv fn fetched(url: str, shade: u8) -> FetchedCover {
+    let pixels: Vec<u8> = []
+    let side = flipclock.domain.COVER_PX
+    for _i in 0..side * side * 4 { pixels.push(shade) }
+    FetchedCover { source: "$url\nSong\n\n", cover: .Some(flipclock.domain.Cover { pixels }) }
+}
+
+priv fn requested(downloads: std.sync.Channel<CoverOrder>) -> Vec<str> {
+    let out: Vec<str> = []
+    while downloads.try_recv() is .Ok(order) {
+        if order is .Fetch(_, url) { out.push(url.clone()) }
+    }
+    out
+}
+
+test "a remote cover is requested once and keeps the placeholder until it arrives" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    let downloads = std.sync.Channel<CoverOrder>.new(0)
+    defer std.sync.Channel.release(move downloads)
+    let covers = std.sync.Channel<FetchedCover>.new(0)
+    defer std.sync.Channel.release(move covers)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.Link(downloads, covers) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        hear(mut w, mut state, reports, with_art("Song", "https://music.test/a.jpg"))?
+        turn(mut w, mut state)?
+
+        assert requested(downloads) == ["https://music.test/a.jpg"]
+        assert art_shade(state) == -1
+        assert screen_text(mut w, state) == "00:00CHROMIUMSong"
+
+        let _ = covers.try_send(fetched("https://music.test/a.jpg", 70))
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == 70
+    }
+}
+
+test "the download of a previous track is discarded when it arrives late" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    let downloads = std.sync.Channel<CoverOrder>.new(0)
+    defer std.sync.Channel.release(move downloads)
+    let covers = std.sync.Channel<FetchedCover>.new(0)
+    defer std.sync.Channel.release(move covers)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.Link(downloads, covers) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        hear(mut w, mut state, reports, with_art("Song", "https://music.test/a.jpg"))?
+        hear(mut w, mut state, reports, with_art("Song", "https://music.test/b.jpg"))?
+
+        let _ = covers.try_send(fetched("https://music.test/a.jpg", 70))
+        let _ = covers.try_send(FetchedCover { source: "https://music.test/a.jpg\nSong\n\n", failure: "o tempo limite acabou" })
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == -1
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == ""
+
+        let _ = covers.try_send(fetched("https://music.test/b.jpg", 200))
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == 200
+    }
+}
+
+test "a failed download keeps the placeholder and is logged once" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    let downloads = std.sync.Channel<CoverOrder>.new(0)
+    defer std.sync.Channel.release(move downloads)
+    let covers = std.sync.Channel<FetchedCover>.new(0)
+    defer std.sync.Channel.release(move covers)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.Link(downloads, covers) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        hear(mut w, mut state, reports, with_art("Song", "https://music.test/a.jpg"))?
+
+        let _ = covers.try_send(FetchedCover { source: "https://music.test/a.jpg\nSong\n\n", failure: "o tempo limite acabou" })
+        turn(mut w, mut state)?
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == -1
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "flipclock: não foi possível carregar a capa da faixa: o tempo limite acabou\n"
+        assert requested(downloads).len() == 1
+    }
+}
+
+test "only http and https art is ever requested" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    let downloads = std.sync.Channel<CoverOrder>.new(0)
+    defer std.sync.Channel.release(move downloads)
+    let covers = std.sync.Channel<FetchedCover>.new(0)
+    defer std.sync.Channel.release(move covers)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders), Covers.Link(downloads, covers) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        for url in ["ftp://music.test/a.jpg", "data:image/png;base64,AAAA", "//music.test/a.jpg", "javascript:alert(1)"] {
+            hear(mut w, mut state, reports, with_art("Song", url))?
+        }
+
+        assert requested(downloads).len() == 0
+    }
+}
+
+test "the downloader serves only the newest request and stops when told" {
+    let downloads = std.sync.Channel<CoverOrder>.new(0)
+    defer std.sync.Channel.release(move downloads)
+    let covers = std.sync.Channel<FetchedCover>.new(0)
+    defer std.sync.Channel.release(move covers)
+    provide { std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/b.jpg", 404, "no")
+        let _ = downloads.try_send(.Fetch("old", "https://music.test/a.jpg"))
+        let _ = downloads.try_send(.Fetch("new", "https://music.test/b.jpg"))
+
+        assert serve_covers(downloads, covers)
+
+        assert http.ClientStubCtrl.request_count() == 1
+        let .Ok(result) = covers.try_recv() else {
+            assert false
+            return
+        }
+        assert result.source == "new"
+        assert result.cover is .None
+        assert result.failure == "o servidor respondeu 404"
+
+        assert serve_covers(downloads, covers)
+        let _ = downloads.try_send(.Fetch("late", "https://music.test/b.jpg"))
+        let _ = downloads.try_send(.Stop)
+        assert !serve_covers(downloads, covers)
+        assert http.ClientStubCtrl.request_count() == 1
     }
 }
