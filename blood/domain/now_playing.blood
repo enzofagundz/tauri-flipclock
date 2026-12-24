@@ -49,6 +49,7 @@ pub struct Track {
     pub title: str = ""
     pub artist: str = ""
     pub album: str = ""
+    pub art_url: str = ""
 }
 
 pub fn Track.from_raw(title: str, artists: [str], album: str) -> Track {
@@ -86,6 +87,7 @@ pub struct NowPlaying {
     pub title: str
     pub artist: str
     pub album: str
+    pub art_url: str
     pub playing: bool
 }
 
@@ -145,6 +147,7 @@ pub fn NowPlayingState.current(s: NowPlayingState) -> Option<NowPlaying> {
             title: heard.track.title.clone()
             artist: heard.track.artist.clone()
             album: heard.track.album.clone()
+            art_url: heard.track.art_url.clone()
             playing: heard.status == .Playing
         })
     }
@@ -160,6 +163,7 @@ priv fn NowPlayingState.outranks(s: NowPlayingState, challenger: u64, holder: u6
 pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSnapshot {
     let title = ""
     let album = ""
+    let art_url = ""
     let status: PlaybackStatus = .Stopped
     let artists: Vec<str> = []
     let fields = wire_fields(properties)
@@ -170,6 +174,7 @@ pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSna
             "xesam:title" => title = move value
             "xesam:artist" => artists.push(move value)
             "xesam:album" => album = move value
+            "mpris:artUrl" => art_url = move value
             _ => {}
         }
     }
@@ -178,7 +183,8 @@ pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSna
     for i in 0..about.len() / 2 {
         if about[2 * i] == "Identity" { identity = one_line(about[2 * i + 1]) }
     }
-    PlayerSnapshot { bus_name: bus_name.clone(), identity, status, track: Track.from_raw(title, artists, album) }
+    let track = Track { art_url, ..Track.from_raw(title, artists, album) }
+    PlayerSnapshot { bus_name: bus_name.clone(), identity, status, track }
 }
 
 priv fn playback_status(value: str) -> PlaybackStatus {

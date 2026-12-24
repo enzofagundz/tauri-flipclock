@@ -122,7 +122,7 @@ test "the card model carries the label and the track" {
 
     hear(mut state, move heard)
 
-    assert state.current() == .Some(NowPlaying { player: CHROMIUM, label: "CHROME", title: "Song", artist: "Artist", album: "Album", playing: true })
+    assert state.current() == .Some(NowPlaying { player: CHROMIUM, label: "CHROME", title: "Song", artist: "Artist", album: "Album", art_url: "", playing: true })
 }
 
 test "MPRIS properties are read into a snapshot" {
@@ -161,4 +161,16 @@ test "a line longer than its budget is cut with an ellipsis" {
 test "capitals take more of the line than small letters" {
     assert fit_line("ABCDEFGHIJ", 10) == "ABCDEFG…"
     assert fit_line("ABCDEFGH", 10) == "ABCDEFGH"
+}
+
+test "the art url travels from the MPRIS properties to the shown track" {
+    let bus = "org.mpris.MediaPlayer2.firefox"
+    let properties = std.bytes.of_str("PlaybackStatus\0Playing\0mpris:artUrl\0file:///tmp/a.png\0")
+    let state = NowPlayingState.new()
+
+    state.hear(PlayersReport { players: [player_snapshot(bus, properties.view_of(), [])] })
+
+    let shown = state.current()
+    assert shown is .Some
+    if shown is .Some(now) { assert now.art_url == "file:///tmp/a.png" }
 }

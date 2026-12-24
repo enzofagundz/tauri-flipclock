@@ -1,0 +1,81 @@
+namespace flipclock.domain
+
+priv fn kind(url: str) -> str {
+    let .Some(art) = artwork_ref(url) else { return "none" }
+    match art {
+        .Local(path) => "local $path"
+        .Remote(address) => "remote $address"
+    }
+}
+
+test "an art url is a local file, a remote address or nothing" {
+    assert kind("file:///tmp/.com.google.Chrome.cover") == "local /tmp/.com.google.Chrome.cover"
+    assert kind("file:///tmp/cover%20art.png") == "local /tmp/cover art.png"
+    assert kind("file:///tmp/100%.png") == "local /tmp/100%.png"
+    assert kind("http://example.com/cover.png") == "remote http://example.com/cover.png"
+    assert kind("https://example.com/cover.png") == "remote https://example.com/cover.png"
+    for url in ["", "file://", "file://relative/cover.png", "ftp://example.com/cover.png", "data:image/png;base64,AAAA", "/tmp/cover.png", "file:///tmp/a%00.png", "file:///tmp/%ff"] {
+        assert kind(url) == "none"
+    }
+}
+
+priv fn solid(w: u32, h: u32, left: [u8; 4], middle: [u8; 4]) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _y in 0..h {
+        for x in 0..w {
+            let ink = if x >= w / 4 && x < w - w / 4 { middle } else { left }
+            for c in ink { pixels.push(c) }
+        }
+    }
+    image.Image { w, h, pixels }
+}
+
+priv fn cover_pixel(cover: Cover, x: u64, y: u64) -> [u8; 4] {
+    let at = (y * COVER_PX + x) * 4
+    [cover.pixels[at], cover.pixels[at + 1], cover.pixels[at + 2], cover.pixels[at + 3]]
+}
+
+priv fn close_to(found: [u8; 4], wanted: [u8; 4]) -> bool {
+    for c in 0..4 {
+        let gap = if found[c] > wanted[c] { found[c] - wanted[c] } else { wanted[c] - found[c] }
+        if gap > 6 { return false }
+    }
+    true
+}
+
+test "png, jpeg and webp become a square cover cropped from the middle, with round corners" {
+    let red: [u8; 4] = [200, 30, 30, 255]
+    let blue: [u8; 4] = [20, 40, 210, 255]
+    let source = solid(400, 200, red, blue)
+    for bytes in [image.png_encode(source)?, image.jpeg_encode(source, 95)?, image.webp_encode(source)?] {
+        let found = cover_from_bytes(bytes.view_of())
+        assert found is .Some
+        let .Some(cover) = found else { continue }
+        assert cover.pixels.len() == COVER_PX * COVER_PX * 4
+        assert close_to(cover_pixel(cover, COVER_PX / 2, COVER_PX / 2), blue)
+        assert close_to(cover_pixel(cover, 2, COVER_PX / 2), blue)
+        assert cover_pixel(cover, 0, 0)[3] == 0
+    }
+}
+
+test "bytes that are not a usable png, jpeg or webp give no cover" {
+    let source = solid(32, 32, [1, 2, 3, 255], [4, 5, 6, 255])
+    let png = image.png_encode(source)?
+    assert cover_from_bytes([]) is .None
+    assert cover_from_bytes(std.bytes.of_str("not an image").view_of()) is .None
+    assert cover_from_bytes(png.view_of()[0..png.len() / 2]) is .None
+    assert cover_from_bytes(image.bmp_encode(source)?.view_of()) is .None
+    let heavy = png.clone()
+    while heavy.len() <= MAX_ARTWORK_BYTES { heavy.push(0) }
+    assert cover_from_bytes(heavy.view_of()) is .None
+}
+
+test "an image with too many pixels gives no cover" {
+    let w: u32 = 4097
+    let h: u32 = 4096
+    let pixels: Vec<u8> = []
+    for _i in 0..w.to_u64() * h.to_u64() * 4 { pixels.push(0) }
+    let png = image.png_encode(image.Image { w, h, pixels })?
+    assert png.len() <= MAX_ARTWORK_BYTES
+    assert cover_from_bytes(png.view_of()) is .None
+}

@@ -1,0 +1,148 @@
+namespace flipclock.app
+
+priv const COVER_PREFS: str = "/cfg/preferencias.json"
+priv const ART_PLAYER: str = "org.mpris.MediaPlayer2.chromium.instance7"
+priv const ART_PATH: str = "/tmp/.com.google.Chrome.cover"
+
+priv fn with_art(title: str, art_url: str) -> flipclock.domain.PlayersReport {
+    let track = flipclock.domain.Track { title: title.clone(), art_url: art_url.clone() }
+    let heard = flipclock.domain.PlayerSnapshot { bus_name: ART_PLAYER, identity: "Chromium", status: .Playing, track }
+    flipclock.domain.PlayersReport { present: .Some([ART_PLAYER]), players: [move heard] }
+}
+
+priv fn save_art(path: str, shade: u8) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let pixels: Vec<u8> = []
+    for _i in 0..64 {
+        for c in [shade, shade, shade, 255] { pixels.push(c) }
+    }
+    std.sys.Fs.make_dir_all("/tmp")?
+    std.sys.Fs.write(path, image.png_encode(image.Image { w: 8, h: 8, pixels })?)?
+}
+
+priv fn art_shade(s: State) -> i64 {
+    let .Some(cover) = s.cover else { return -1 }
+    cover.pixels[(76 * flipclock.domain.COVER_PX + 76) * 4].to_u64().to_i64()
+}
+
+priv fn art_box() -> ui.Id {
+    ui.key("root").child("face").child("below").child("now-playing").child("cover")
+}
+
+priv fn hear(mut w: ui.Scene<Msg>, mut s: State, reports: std.sync.Channel<flipclock.domain.PlayersReport>, move report: flipclock.domain.PlayersReport) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players } fails { std.sys.IoError } {
+    let _ = reports.try_send(move report)
+    turn(mut w, mut s)?
+}
+
+test "the cover of a local file is loaded once per track and changes with it" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        save_art(ART_PATH, 90)?
+
+        hear(mut w, mut state, reports, with_art("Song", "file://$ART_PATH"))?
+        assert art_shade(state) == 90
+        let first = state.cover_serial
+
+        save_art(ART_PATH, 180)?
+        turn(mut w, mut state)?
+        hear(mut w, mut state, reports, with_art("Song", "file://$ART_PATH"))?
+        assert art_shade(state) == 90
+        assert state.cover_serial == first
+
+        hear(mut w, mut state, reports, with_art("Other", "file://$ART_PATH"))?
+        assert art_shade(state) == 180
+        assert state.cover_serial != first
+    }
+}
+
+test "without a usable cover the card keeps the placeholder and the failure is logged once" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        save_art(ART_PATH, 90)?
+        hear(mut w, mut state, reports, with_art("Song", "file://$ART_PATH"))?
+
+        hear(mut w, mut state, reports, with_art("Gone", "file:///tmp/missing"))?
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == -1
+        assert screen_text(mut w, state) == "00:00CHROMIUMGone"
+        assert rect(w, art_box()).w == 68.0
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "flipclock: não foi possível carregar a capa da faixa\n"
+
+        std.sys.Fs.write("/tmp/broken", std.bytes.of_str("not an image"))?
+        hear(mut w, mut state, reports, with_art("Broken", "file:///tmp/broken"))?
+        assert art_shade(state) == -1
+        hear(mut w, mut state, reports, with_art("Folder", "file:///tmp"))?
+        assert art_shade(state) == -1
+        hear(mut w, mut state, reports, with_art("Remote", "https://music.test/cover.jpg"))?
+        assert art_shade(state) == -1
+    }
+}
+
+test "a result for a track that is no longer shown is discarded" {
+    let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+    let state = State { cover_source: "new track" }
+    let cover = flipclock.domain.Cover { pixels: [1] }
+
+    ui.dispatch_with(mut w, mut state, .CoverLoaded("old track", .Some(cover)), draw, on)
+
+    assert state.cover is .None
+}
+
+test "turning Now Playing off drops the cover" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        save_art(ART_PATH, 90)?
+        hear(mut w, mut state, reports, with_art("Song", "file://$ART_PATH"))?
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings { show_now_playing: false }), draw, on)
+        turn(mut w, mut state)?
+
+        assert art_shade(state) == -1
+    }
+}
+
+test "an uploaded cover is drawn in the card at the size of the scale" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(COVER_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        save_art(ART_PATH, 90)?
+        hear(mut w, mut state, reports, with_art("Song", "file://$ART_PATH"))?
+
+        let _ = screen_text(mut w, state)
+        assert rect(w, art_box().child("art")).x == -1000.0
+
+        state.art.cover = ui.ImageId { raw: 7 }
+        state.art.cover_serial = state.cover_serial
+        w.invalidate()
+        let _ = screen_text(mut w, state)
+        assert rect(w, art_box().child("art")).w == 68.0
+
+        state.settings.scale = .Large
+        w.invalidate()
+        let _ = screen_text(mut w, state)
+        assert rect(w, art_box().child("art")).w == 76.0
+    }
+}

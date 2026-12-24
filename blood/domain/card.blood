@@ -12,7 +12,7 @@ priv fn over(base: f32, ink: f32, alpha: f32) -> f32 {
     base + (ink - base) * alpha
 }
 
-priv fn corner_alpha(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+fn corner_alpha(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
     let cx = std.f32.clamp(x, radius, w - radius)
     let cy = std.f32.clamp(y, radius, h - radius)
     std.f32.clamp(radius - std.f32.hypot(x - cx, y - cy) + 0.5, 0.0, 1.0)

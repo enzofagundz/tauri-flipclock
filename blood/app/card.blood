@@ -4,18 +4,20 @@ priv const CARD_GAP: f32 = 14.0
 priv const LABEL_PT: f32 = 10.0
 priv const META_PT: f32 = 12.0
 priv const CARD_PAD: f32 = 13.0
+priv const COVER_GAP: f32 = 12.0
 
 @derive(Copy)
 priv struct CardLook {
     width: f32
     title_pt: f32
+    cover: f32
 }
 
 priv fn card_look(scale: flipclock.domain.Scale) -> CardLook {
     match scale {
-        .Small => CardLook { width: 300.0, title_pt: 14.0 }
-        .Medium => CardLook { width: 340.0, title_pt: 16.0 }
-        .Large => CardLook { width: 380.0, title_pt: 18.0 }
+        .Small => CardLook { width: 300.0, title_pt: 14.0, cover: 52.0 }
+        .Medium => CardLook { width: 340.0, title_pt: 16.0, cover: 68.0 }
+        .Large => CardLook { width: 380.0, title_pt: 18.0, cover: 76.0 }
     }
 }
 
@@ -26,14 +28,26 @@ priv fn now_playing_card(mut v: ui.View<Msg>, s: State) {
     let surface = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0d0d10, 1.0)), radius: 8.0 })
     let pad = ui.Insets { left: CARD_PAD, top: 11.0, right: CARD_PAD, bottom: 9.0 }
     v.spacer("now-playing-gap", .Fixed { pt: size.width }, .Fixed { pt: CARD_GAP })
-    v.col("now-playing", ui.Box { w: .Fixed { pt: size.width }, h: .Hug, gap: 2.0, pad, style: surface }) { mut v =>
-        let inner = size.width - 2.0 * CARD_PAD
-        line(mut v, "label", now.label, LABEL_PT, 0x8d8a83, inner)
-        line(mut v, "title", now.title, size.title_pt, 0xf3f0e7, inner)
-        let parts: Vec<str> = []
-        if !now.artist.is_empty() { parts.push(now.artist.clone()) }
-        if !now.album.is_empty() { parts.push(now.album.clone()) }
-        line(mut v, "meta", std.text.join(parts, " • "), META_PT, 0x9a968e, inner)
+    v.row("now-playing", ui.Box { w: .Fixed { pt: size.width }, h: .Hug, gap: COVER_GAP, align: .Center, pad, style: surface }) { mut v =>
+        cover_art(mut v, s, size.cover)
+        let inner = size.width - 2.0 * CARD_PAD - size.cover - COVER_GAP
+        v.col("text", ui.Box { w: .Fixed { pt: inner }, h: .Hug, gap: 2.0 }) { mut v =>
+            line(mut v, "label", now.label, LABEL_PT, 0x8d8a83, inner)
+            line(mut v, "title", now.title, size.title_pt, 0xf3f0e7, inner)
+            let parts: Vec<str> = []
+            if !now.artist.is_empty() { parts.push(now.artist.clone()) }
+            if !now.album.is_empty() { parts.push(now.album.clone()) }
+            line(mut v, "meta", std.text.join(parts, " • "), META_PT, 0x9a968e, inner)
+        }
+    }
+}
+
+priv fn cover_art(mut v: ui.View<Msg>, s: State, side: f32) {
+    let shown = s.cover is .Some && s.art.cover_serial == s.cover_serial && !s.art.cover.is_none()
+    let empty = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x17171c, 1.0)), radius: 5.0 })
+    let surface = if shown { v.style(ui.Style {}) } else { empty }
+    v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: surface }) { mut v =>
+        if shown { v.image("art", ui.Size { w: side, h: side }, s.art.cover) }
     }
 }
 
