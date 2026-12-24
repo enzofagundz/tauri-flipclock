@@ -31,12 +31,30 @@ priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
 }
 
 priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let home: flipclock.domain.WindowMode = if PINNED { .Pinned } else { .Windowed }
+    let state = flipclock.app.State { home }
+    loop {
+        match run_window(mut state)? {
+            .Reopen => {}
+            .Exit(status) => return status
+        }
+    }
+}
+
+@derive(Copy)
+priv enum WindowEnd {
+    Reopen
+    Exit(u8)
+}
+
+priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let w = flipclock.app.WINDOW_W
     let h = flipclock.app.WINDOW_H
-    let (sh, choice) = open_surface(PINNED, w, h)
+    let mode = state.window_mode()
+    let (sh, choice) = open_surface(mode == .Pinned, w, h)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("flipclock: não foi possível abrir a janela")
-        return 2
+        return .Exit(2)
     }
     defer sh.close()
     if !load_font(mut sh) {
@@ -44,7 +62,8 @@ priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sy
     }
 
     let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
-    let state = flipclock.app.State { pinned_unavailable: choice.pinned_unavailable }
+    ui.dispatch_with(mut scene, mut state, .Opened(choice), flipclock.app.draw, flipclock.app.on)
+    let opened = state.window_mode()
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let open = true
     while open {
@@ -57,8 +76,9 @@ priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sy
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
             sh.poll_inputs_with(CLOCK_POLL_MS, mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
         }
+        if open && state.window_mode() != opened { return .Reopen }
     }
-    0
+    .Exit(0)
 }
 
 priv fn load_font(mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {

@@ -37,8 +37,16 @@ A segunda abertura avisa no `stderr` que o Flipclock já está em execução e e
 
 A instância única é um `flock` em `$XDG_RUNTIME_DIR/flipclock.lock`, liberado pelo kernel quando o processo morre. Sem `XDG_RUNTIME_DIR`, ou se a trava não puder ser criada, o app abre sem a proteção.
 
+### A tela cheia do modo fixado usa outra janela
+
+O `pkg/ui` não alterna a tela cheia de uma superfície layer-shell. O relógio fecha a superfície fixada e abre uma janela comum em tela cheia; ao sair, fecha a janela e reabre a superfície no mesmo canto. No COSMIC a sequência funciona e as duas janelas recebem o foco do teclado ao abrir.
+
+### O app não sabe quando o compositor muda a tela cheia
+
+O `pkg/ui` não informa se a janela está em tela cheia. No modo janela, se a tela cheia for encerrada ou iniciada por um atalho do compositor, o próximo Esc pode reentrar em tela cheia; F11 continua alternando.
+
 ## A verificar
 
 - Detectar a preferência por menos movimento.
-- Layer-shell, região de entrada e reabertura da janela.
+- Região de entrada do layer-shell.
 - Aparência do flip.
