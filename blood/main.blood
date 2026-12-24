@@ -6,11 +6,26 @@ priv const PINNED: bool = true
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live } {
-        try { run()? } catch {
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
-                1
+        match move flipclock.app.claim(std.sys.Env.var("XDG_RUNTIME_DIR")) {
+            .Primary(fd) => {
+                let status = run_reporting()
+                flipclock.app.release(.Primary(move fd))
+                status
             }
+            .Secondary => {
+                std.sys.Stdio.eprintln("flipclock: já está em execução")
+                0
+            }
+            .Unguarded => run_reporting()
+        }
+    }
+}
+
+priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try { run()? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
+            1
         }
     }
 }
