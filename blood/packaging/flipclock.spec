@@ -9,9 +9,11 @@ Summary:        Relógio flip para a área de trabalho
 License:        LicenseRef-Flipclock AND OFL-1.1 AND (MIT OR Apache-2.0) AND MIT
 ExclusiveArch:  x86_64
 
+BuildRequires:  dbus-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  patchelf
 
+Requires:       libdbus-1.so.3()(64bit)
 Requires:       libvulkan.so.1()(64bit)
 Requires:       libEGL.so.1()(64bit)
 Requires:       libwayland-egl.so.1()(64bit)

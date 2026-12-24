@@ -54,8 +54,9 @@ O pacote instala o binário, a entrada de menu, os ícones, a fonte em `/usr/sha
 | Pasta | Conteúdo |
 |---|---|
 | `domain/` | `flipclock.domain`: funções puras, sem serviços |
-| `app/` | `flipclock.app`: estado, mensagens, `draw`, `on` e `turn` |
-| `main.blood` | fonte, serviços reais e o laço |
+| `app/` | `flipclock.app`: estado, mensagens, `draw`, `on`, `turn`, o card e o leitor de Players |
+| `main.blood` | fonte, serviços reais, a thread do leitor e o laço |
+| `mpris.blood`, `c/` | `SessionBus` sobre a libdbus: a ponte FFI e o shim C |
 | `surface.blood` | abre o relógio fixado (layer-shell, no canto escolhido) ou em janela, e sonda o layer-shell |
 | `textures.blood` | rasteriza os dígitos, envia as imagens do flip e lê a preferência por menos movimento |
 
@@ -67,6 +68,7 @@ Todo comportamento segue a mesma estrutura:
 - `app.turn` é o único ponto do app que usa serviços: lê o mundo externo (relógio, Players), envia as mensagens correspondentes e executa os pedidos registrados.
 - `main` abre a janela descrita por `State.window_spec` (modo, tamanho e canto) e a anuncia com `.Opened`. Quando `State.needs_reopen` pede outra (tela cheia a partir do fixado, canto, escala, segundos, data ou o painel de configurações), fecha a janela e abre outra, com um `Scene` novo, o mesmo `State` e o mesmo foco no painel.
 - Para cada janela, `main` repete `turn`, `step_host_with`, `present` e `poll_inputs_with`, com espera de até 200 ms (8 ms enquanto há um flip).
+- O Now Playing é lido fora do laço. `main` roda `app.run_reader` numa tarefa paralela, que mantém uma conexão privada com o D-Bus de sessão enquanto a opção está ligada e envia um `PlayersReport` por um canal quando um sinal chega ou a cada 2 s. `turn` liga e desliga o leitor por outro canal (`Players.Link`) e recebe os relatórios.
 - Entre `turn` e `step_host_with`, `main` envia as texturas pedidas por `State.card_faces` e `State.wanted_strips` e invalida o `Scene`. O envio precisa da janela, por isso não é um serviço.
 
 Os testes usam um `ui.Scene` com `FakeShell`, fornecem serviços fake, chamam `turn` e conferem o texto desenhado. Teclas e cliques entram por `w.input_with`, seguidos de `turn` quando houver efeito.

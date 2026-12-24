@@ -69,6 +69,10 @@ Se as texturas não puderem ser preparadas, os dígitos são mostrados como text
 
 O `pkg/ui` não a detecta no Linux. O app consulta o portal de configurações do desktop com `busctl`, uma vez ao abrir: `org.gnome.desktop.a11y.interface reduced-motion` igual a `reduce`, ou `org.gnome.desktop.interface enable-animations` falso, desligam o flip. Uma mudança com o app aberto só vale depois de reiniciar. Sem `busctl` ou sem portal, o relógio anima. Não foi verificado se alguma configuração do COSMIC altera esses valores.
 
+### O card do Now Playing não usa reticências nativas
+
+O `View.text` do `pkg/ui` só quebra linha. O card corta cada linha por uma estimativa da largura dos caracteres e acrescenta "…", então o corte pode sobrar ou, em textos com letras muito largas, passar para uma segunda linha. O espaçamento entre letras do rótulo, o peso Regular da linha de artista e álbum e a borda de 1 px do card também não foram reproduzidos.
+
 ## A verificar
 
 - Região de entrada do layer-shell.
