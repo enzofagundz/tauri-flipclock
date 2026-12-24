@@ -1,0 +1,226 @@
+namespace flipclock.domain
+
+priv const BUS_PREFIX: str = "org.mpris.MediaPlayer2."
+priv const WIDE_FROM: u32 = 0x2E80
+priv const SMALL_UNITS: u64 = 4
+
+pub fn browser_token(bus_name: str) -> Option<str> {
+    if !bus_name.starts_with(BUS_PREFIX) { return .None }
+    let rest = bus_name[BUS_PREFIX.len()..bus_name.len()].clone()
+    for token in ["firefox", "chromium", "chrome", "zen", "brave"] {
+        if rest == token || rest.starts_with("$token.") { return .Some(token.clone()) }
+    }
+    .None
+}
+
+pub fn is_browser_player(bus_name: str) -> bool {
+    browser_token(bus_name) is .Some
+}
+
+pub fn browser_label(identity: str, bus_name: str) -> str {
+    let trimmed = identity.trim()
+    let base = if trimmed.starts_with("Mozilla ") || trimmed.starts_with("mozilla ") {
+        trimmed[8..trimmed.len()].trim().clone()
+    } else {
+        trimmed.clone()
+    }
+    if !base.is_empty() { return upper(base) }
+    upper(browser_token(bus_name) ?? "")
+}
+
+priv fn upper(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        out.push_byte(if byte >= 'a' && byte <= 'z' { byte - 32 } else { byte })
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => text.clone() }
+}
+
+@derive(Copy, Eq)
+pub enum PlaybackStatus {
+    Playing
+    Paused
+    Stopped
+}
+
+@derive(Eq)
+pub struct Track {
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+}
+
+pub fn Track.from_raw(title: str, artists: [str], album: str) -> Track {
+    let named: Vec<str> = []
+    for artist in artists {
+        let name = one_line(artist)
+        if !name.is_empty() { named.push(move name) }
+    }
+    Track { title: one_line(title), artist: std.text.join(named, ", "), album: one_line(album) }
+}
+
+priv fn one_line(text: str) -> str {
+    text.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim().clone()
+}
+
+@derive(Eq)
+pub struct PlayerSnapshot {
+    pub bus_name: str
+    pub identity: str = ""
+    pub status: PlaybackStatus = .Stopped
+    pub track: Track = Track {}
+}
+
+@derive(Eq)
+pub struct PlayersReport {
+    pub present: Option<Vec<str>> = .None
+    pub players: Vec<PlayerSnapshot> = []
+    pub failures: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct NowPlaying {
+    pub player: str
+    pub label: str
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub playing: bool
+}
+
+priv struct Entry {
+    heard: PlayerSnapshot
+    activity: u64
+}
+
+pub struct NowPlayingState {
+    priv entries: Vec<Entry> = []
+    priv clock: u64 = 0
+}
+
+pub fn NowPlayingState.new() -> NowPlayingState {
+    NowPlayingState {}
+}
+
+pub fn NowPlayingState.hear(mut s: NowPlayingState, report: PlayersReport) {
+    if report.present is .Some(present) {
+        let kept: Vec<Entry> = []
+        for entry in s.entries {
+            if present.contains(entry.heard.bus_name) { kept.push(entry.clone()) }
+        }
+        s.entries = move kept
+    }
+    for heard in report.players {
+        if is_browser_player(heard.bus_name) { s.take_in(heard) }
+    }
+}
+
+priv fn NowPlayingState.take_in(mut s: NowPlayingState, heard: PlayerSnapshot) {
+    for i in 0..s.entries.len() {
+        if s.entries[i].heard.bus_name == heard.bus_name {
+            if s.entries[i].heard != heard {
+                s.clock += 1
+                s.entries[i] = Entry { heard: heard.clone(), activity: s.clock }
+            }
+            return
+        }
+    }
+    s.clock += 1
+    s.entries.push(Entry { heard: heard.clone(), activity: s.clock })
+}
+
+pub fn NowPlayingState.current(s: NowPlayingState) -> Option<NowPlaying> {
+    let best: Option<u64> = .None
+    for i in 0..s.entries.len() {
+        if s.entries[i].heard.status == .Stopped { continue }
+        if best is .Some(j) && !s.outranks(i, j) { continue }
+        best = .Some(i)
+    }
+    if best is .Some(i) {
+        let heard = s.entries[i].heard.clone()
+        return .Some(NowPlaying {
+            player: heard.bus_name.clone()
+            label: browser_label(heard.identity, heard.bus_name)
+            title: heard.track.title.clone()
+            artist: heard.track.artist.clone()
+            album: heard.track.album.clone()
+            playing: heard.status == .Playing
+        })
+    }
+    .None
+}
+
+priv fn NowPlayingState.outranks(s: NowPlayingState, challenger: u64, holder: u64) -> bool {
+    let playing = s.entries[challenger].heard.status == .Playing
+    if playing != (s.entries[holder].heard.status == .Playing) { return playing }
+    s.entries[challenger].activity > s.entries[holder].activity
+}
+
+pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSnapshot {
+    let title = ""
+    let album = ""
+    let status: PlaybackStatus = .Stopped
+    let artists: Vec<str> = []
+    let fields = wire_fields(properties)
+    for i in 0..fields.len() / 2 {
+        let value = fields[2 * i + 1].clone()
+        match fields[2 * i] {
+            "PlaybackStatus" => status = playback_status(value)
+            "xesam:title" => title = move value
+            "xesam:artist" => artists.push(move value)
+            "xesam:album" => album = move value
+            _ => {}
+        }
+    }
+    let identity = ""
+    let about = wire_fields(root)
+    for i in 0..about.len() / 2 {
+        if about[2 * i] == "Identity" { identity = one_line(about[2 * i + 1]) }
+    }
+    PlayerSnapshot { bus_name: bus_name.clone(), identity, status, track: Track.from_raw(title, artists, album) }
+}
+
+priv fn playback_status(value: str) -> PlaybackStatus {
+    match value {
+        "Playing" => .Playing
+        "Paused" => .Paused
+        _ => .Stopped
+    }
+}
+
+priv fn wire_fields(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != 0 { continue }
+        out.push((std.text.from_utf8_slice(bytes[start..i]) ?? "").clone())
+        start = i + 1
+    }
+    out
+}
+
+pub fn fit_line(text: str, budget: u64) -> str {
+    let room = budget * SMALL_UNITS
+    let used: u64 = 0
+    let cut: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        let width = units(next.c)
+        if used + width + SMALL_UNITS <= room { cut = at + next.len }
+        used += width
+        at += next.len
+    }
+    if used <= room { return text.clone() }
+    let out = text[0..cut].trim().clone()
+    out.push("…")
+    out
+}
+
+priv fn units(ch: u32) -> u64 {
+    if ch >= WIDE_FROM { return 2 * SMALL_UNITS }
+    if ch == 'M' || ch == 'W' { return SMALL_UNITS + 2 }
+    if ch >= 'A' && ch <= 'Z' { return SMALL_UNITS + 1 }
+    SMALL_UNITS
+}
