@@ -4,12 +4,22 @@ namespace flipclock.app
 pub enum Msg {
     Read(flipclock.domain.Reading),
     Change(flipclock.domain.Settings),
+    ToggleFullscreen,
+    LeaveFullscreen,
+    Opened(flipclock.domain.WindowChoice),
 }
 
 pub struct State {
     pub settings: flipclock.domain.Settings = flipclock.domain.Settings {}
     pub reading: Option<flipclock.domain.Reading> = .None
     pub save_requested: bool = false
+    pub pinned_unavailable: bool = false
+    pub home: flipclock.domain.WindowMode = .Pinned
+    pub fullscreen: bool = false
+}
+
+pub fn State.window_mode(s: State) -> flipclock.domain.WindowMode {
+    if s.fullscreen { .Windowed } else { s.home }
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -19,8 +29,21 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.settings = move settings
             s.save_requested = true
         }
+        .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
+        .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
+        .Opened(choice) => {
+            if s.window_mode() == .Pinned && choice.mode == .Windowed { s.home = .Windowed }
+            s.pinned_unavailable = s.pinned_unavailable || choice.pinned_unavailable
+            if s.fullscreen { cmds.fullscreen() }
+        }
     }
     move cmds
+}
+
+priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
+    if s.fullscreen == fullscreen { return }
+    s.fullscreen = fullscreen
+    if s.home == .Windowed { cmds.fullscreen() }
 }
 
 pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {

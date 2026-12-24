@@ -1,0 +1,45 @@
+namespace flipclock.domain
+
+priv fn request(pinned: bool, forced_windowed: bool) -> WindowRequest {
+    WindowRequest { pinned, forced_windowed }
+}
+
+test "pinned mode is opened only when requested and not forced into windowed mode" {
+    assert request(true, false).to_open() == .Pinned
+    assert request(true, true).to_open() == .Windowed
+    assert request(false, false).to_open() == .Windowed
+    assert request(false, true).to_open() == .Windowed
+}
+
+test "a layer-shell surface leaves the clock pinned" {
+    let choice = request(true, false).settle(true)
+
+    assert choice.mode == .Pinned
+    assert !choice.pinned_unavailable
+}
+
+test "without layer-shell the clock falls back to windowed mode and reports pinning as unavailable" {
+    let choice = request(true, false).settle(false)
+
+    assert choice.mode == .Windowed
+    assert choice.pinned_unavailable
+}
+
+test "forcing windowed mode reports pinning as unavailable even when it was not requested" {
+    assert request(false, true).settle(false).pinned_unavailable
+    assert request(true, true).settle(false).pinned_unavailable
+}
+
+test "windowed mode by choice does not report pinning as unavailable" {
+    let choice = request(false, false).settle(false)
+
+    assert choice.mode == .Windowed
+    assert !choice.pinned_unavailable
+}
+
+test "only the value 1 forces windowed mode" {
+    assert forced_windowed(.Some("1"))
+    assert !forced_windowed(.Some("0"))
+    assert !forced_windowed(.Some(""))
+    assert !forced_windowed(.None)
+}

@@ -38,6 +38,8 @@ priv fn look(scale: flipclock.domain.Scale) -> Look {
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
+    if s.fullscreen { v.key(ui.KeyIn.Escape, ui.Mods {}, .LeaveFullscreen) }
     let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080a, 1.0)) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: panel }) { mut v =>
         if s.reading is .Some(reading) {

@@ -1,0 +1,26 @@
+namespace flipclock
+
+priv const TITLE: str = "Flipclock"
+priv const PINNED_MARGIN: i32 = 24
+priv const FORCE_WINDOWED_VAR: str = "FLIPCLOCK_DISABLE_LAYER_SHELL"
+
+priv fn open_surface(pinned: bool, w: f32, h: f32) -> (ui.Window, flipclock.domain.WindowChoice) needs { ui.WindowHost, ui.WaylandHost, std.sys.Env } {
+    let request = flipclock.domain.WindowRequest {
+        pinned
+        forced_windowed: flipclock.domain.forced_windowed(std.sys.Env.var(FORCE_WINDOWED_VAR))
+    }
+    if request.to_open() == .Pinned {
+        let sh = ui.Window.open_layer(w, h, TITLE, ui.tokens.Theme.Dark, .FloatingPanel {}, ui.WaylandOptions {
+            layer: .Some(.Overlay)
+            top: .Some(PINNED_MARGIN)
+            right: .Some(PINNED_MARGIN)
+            keyboard: .OnDemand
+        })
+        if sh.uses_layer_shell() {
+            return (sh, request.settle(true))
+        }
+        sh.close()
+    }
+    let sh = ui.Window.open(w, h, TITLE, ui.tokens.Theme.Dark, .Standard {})
+    (sh, request.settle(false))
+}
