@@ -1,0 +1,173 @@
+namespace flip
+
+// PROTOTYPE, throwaway: compares ways of drawing the flip animation of ticket 04.
+
+priv const CARD_W: f32 = 96.0
+priv const CARD_H: f32 = 136.0
+priv const HALF: f32 = 68.0
+priv const PERSPECTIVE: f32 = 700.0
+priv const DIGIT_PT: f32 = 82.0
+priv const FLIP_NS: u64 = 450000000
+priv const PERIOD_NS: u64 = 1400000000
+priv const STRIPS: u64 = 17
+priv const TEX_W: u64 = 192
+priv const TEX_H: u64 = 272
+priv const WIN_W: f32 = 480.0
+priv const WIN_H: f32 = 200.0
+priv const FRINGE: f32 = 0.7
+
+@derive(Copy, Eq)
+pub enum Msg { Tick { dt: u64 }, Slow, Pause }
+
+pub struct State {
+    pub elapsed: u64 = 0
+    pub slow: bool = false
+    pub paused: bool = false
+    pub halves: Vec<ui.ImageId> = []
+    pub strips: Vec<ui.ImageId> = []
+}
+
+@derive(Copy)
+struct Flap {
+    upper: bool
+    digit: u64
+    theta: f32
+}
+
+struct Scene3 {
+    top: u64
+    bottom: u64
+    flap: Option<Flap>
+}
+
+priv fn bezier(a: f32, b: f32, t: f32) -> f32 {
+    let u = 1.0 - t
+    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+}
+
+priv fn ease_in_out(x: f32) -> f32 {
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _i in 0..24 {
+        let mid = (lo + hi) / 2.0
+        if bezier(0.42, 0.58, mid) < x { lo = mid } else { hi = mid }
+    }
+    bezier(0.0, 1.0, lo)
+}
+
+priv fn scene_at(elapsed: u64) -> Scene3 {
+    let step = elapsed / PERIOD_NS
+    let into = elapsed % PERIOD_NS
+    let prev = step % 10
+    let next = (step + 1) % 10
+    if into >= FLIP_NS { return Scene3 { top: next, bottom: next, flap: .None } }
+    let p = into.to_f32() / FLIP_NS.to_f32()
+    let flap = if p < 0.5 {
+        Flap { upper: true, digit: prev, theta: ease_in_out(p * 2.0) * std.f32.HALF_PI }
+    } else {
+        Flap { upper: false, digit: next, theta: (1.0 - ease_in_out((p - 0.5) * 2.0)) * std.f32.HALF_PI }
+    }
+    Scene3 { top: next, bottom: prev, flap: .Some(flap) }
+}
+
+priv fn depth_scale(distance: f32, theta: f32) -> f32 {
+    PERSPECTIVE / (PERSPECTIVE - distance * std.f32.sin(theta))
+}
+
+priv fn projected(distance: f32, theta: f32) -> f32 {
+    let (_, cos) = std.f32.sin_cos(theta)
+    distance * cos * depth_scale(distance, theta)
+}
+
+priv fn half_index(digit: u64, upper: bool) -> u64 {
+    digit * 2 + if upper { 0 } else { 1 }
+}
+
+priv fn layer_box() -> ui.Box {
+    ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H }, align: .Center }
+}
+
+priv fn faces(s: State, mut v: ui.View<Msg>, now: Scene3) {
+    v.col("faces", layer_box()) { mut v =>
+        v.image("top", ui.Size { w: CARD_W, h: HALF }, s.halves[half_index(now.top, true)])
+        v.image("bottom", ui.Size { w: CARD_W, h: HALF }, s.halves[half_index(now.bottom, false)])
+    }
+}
+
+priv fn squash_card(s: State, mut v: ui.View<Msg>, now: Scene3) {
+    v.stack("squash", ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H } }) { mut v =>
+        faces(s, mut v, now)
+        if now.flap is .Some(flap) {
+            v.col("flap", layer_box()) { mut v =>
+                let (_, cos) = std.f32.sin_cos(flap.theta)
+                let h = HALF * cos
+                v.spacer("gap", .Fixed { pt: CARD_W }, .Fixed { pt: if flap.upper { HALF - h } else { HALF } })
+                v.image("leaf", ui.Size { w: CARD_W, h }, s.halves[half_index(flap.digit, flap.upper)])
+            }
+        }
+    }
+}
+
+priv fn strip_card(s: State, mut v: ui.View<Msg>, now: Scene3) {
+    v.stack("strips", ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H } }) { mut v =>
+        faces(s, mut v, now)
+        if now.flap is .Some(flap) {
+            v.col("flap", layer_box()) { mut v =>
+                let step = HALF / STRIPS.to_f32()
+                let reach = projected(HALF, flap.theta)
+                v.spacer("gap", .Fixed { pt: CARD_W }, .Fixed { pt: if flap.upper { HALF - reach } else { HALF } })
+                let first = half_index(flap.digit, flap.upper) * STRIPS
+                for i in 0..STRIPS {
+                    let from_hinge = if flap.upper { STRIPS - 1 - i } else { i }
+                    let near = step * from_hinge.to_f32()
+                    let far = near + step
+                    let w = CARD_W * depth_scale((near + far) / 2.0, flap.theta)
+                    let h = projected(far, flap.theta) - projected(near, flap.theta)
+                    v.image("s$i", ui.Size { w, h }, s.strips[first + i])
+                }
+            }
+        }
+    }
+}
+
+priv fn label(mut v: ui.View<Msg>, key: str, text: str) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.srgb(141, 138, 131, 1.0))
+        font: ui.Font.aligned(11.0, ui.FACE_USER, .Center)
+    })
+    v.text(key, text, ink)
+}
+
+priv fn column(mut v: ui.View<Msg>, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed { pt: CARD_W }, gap: 10.0, align: .Center }) { mut v =>
+        body(mut v)
+        label(mut v, "name", name)
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods {}, .Slow)
+    v.key(ui.KeyIn.Char { ch: 'p' }, ui.Mods {}, .Pause)
+    let now = scene_at(s.elapsed)
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.srgb(8, 8, 10, 1.0)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: panel }) { mut v =>
+        v.row("cards", ui.Box { w: .Hug, gap: 20.0 }) { mut v =>
+            column(mut v, "a", "A imagem achatada") { mut v => squash_card(s, mut v, now) }
+            column(mut v, "b", "B imagem em tiras") { mut v => strip_card(s, mut v, now) }
+            column(mut v, "c", "C triângulos") { mut v => triangle_card(mut v, "c", now, false) }
+            column(mut v, "d", "D triângulos + borda") { mut v => triangle_card(mut v, "d", now, true) }
+        }
+        let speed = if s.slow { "lento" } else { "normal" }
+        let run = if s.paused { "pausado" } else { "rodando" }
+        label(mut v, "status", "S: velocidade ($speed)   P: pausa ($run)")
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Tick { dt } => if !s.paused { s.elapsed += if s.slow { dt / 8 } else { dt } }
+        .Slow => s.slow = !s.slow
+        .Pause => s.paused = !s.paused
+    }
+    move cmds
+}
