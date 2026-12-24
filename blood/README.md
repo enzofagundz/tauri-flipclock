@@ -29,6 +29,10 @@ blood build flipclock.main --release -o flipclock
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 
+## Preferências
+
+Ficam em `$XDG_CONFIG_HOME/flipclock/preferencias.json` (sem a variável, `~/.config`), separadas do `settings.json` da versão em Rust. Campo ausente ou inválido volta ao padrão, e a gravação troca o arquivo de uma vez.
+
 ## Organização
 
 | Pasta | Conteúdo |

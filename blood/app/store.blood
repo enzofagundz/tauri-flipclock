@@ -1,0 +1,45 @@
+namespace flipclock.app
+
+priv const PREFERENCES_FILE: str = "flipclock/preferencias.json"
+priv const PREFERENCES_LIMIT: u64 = 65536
+
+pub service SettingsStore {
+    fn load() -> flipclock.domain.Settings;
+    fn save(settings: flipclock.domain.Settings) fails { std.sys.IoError };
+}
+
+pub layer SettingsStore.File(path: str): SettingsStore needs { std.sys.Fs, std.sys.Stdio } {
+    fn load() -> flipclock.domain.Settings {
+        read_preferences(path)
+    }
+
+    fn save(settings: flipclock.domain.Settings) fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(settings.to_json()).view_of())?
+    }
+}
+
+pub fn preferences_path(config_home: Option<str>, home: Option<str>) -> str {
+    let configured = config_home ?? ""
+    if configured.starts_with("/") { return std.path.join(configured, PREFERENCES_FILE) }
+    let fallback = home ?? ""
+    if fallback.starts_with("/") { std.path.join(fallback, ".config/$PREFERENCES_FILE") } else { "" }
+}
+
+priv fn read_preferences(path: str) -> flipclock.domain.Settings needs { std.sys.Fs, std.sys.Stdio } {
+    let present = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true }
+    if !present { return flipclock.domain.Settings {} }
+    try {
+        let bytes = std.sys.Fs.read_regular_bounded(path, PREFERENCES_LIMIT)?
+        let text = bytes.to_str()?
+        if !flipclock.domain.Settings.is_document(text) {
+            std.sys.Stdio.eprintln("flipclock: preferências inválidas em $path; usando os padrões")
+        }
+        flipclock.domain.Settings.from_json(text)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("flipclock: não foi possível ler $path; usando os padrões")
+            flipclock.domain.Settings {}
+        }
+    }
+}
