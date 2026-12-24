@@ -41,15 +41,23 @@ A instância única é um `flock` em `$XDG_RUNTIME_DIR/flipclock.lock`, liberado
 
 O `pkg/ui` não alterna a tela cheia de uma superfície layer-shell. O relógio fecha a superfície fixada e abre uma janela comum em tela cheia; ao sair, fecha a janela e reabre a superfície no mesmo canto. No COSMIC a sequência funciona e as duas janelas recebem o foco do teclado ao abrir.
 
-### O app não sabe quando o compositor muda a tela cheia
+### O app deduz a tela cheia pelo tamanho da janela
 
-O `pkg/ui` não informa se a janela está em tela cheia. No modo janela, se a tela cheia for encerrada ou iniciada por um atalho do compositor, o próximo Esc pode reentrar em tela cheia; F11 continua alternando.
+O `pkg/ui` não informa se a janela está em tela cheia. O app compara o tamanho da janela com o do monitor e, quando isso muda, atualiza o rótulo do menu e o Esc. É assim que ele acompanha o F11 e os atalhos do compositor. No COSMIC, em um monitor de 1920x1080 com escala 1, a detecção funcionou na entrada e na saída.
+
+Com escala fracionária (125%, 150%) o `pkg/ui` informa um tamanho de monitor menor que o real e a comparação nunca confere. Monitor girado também não confere. Nesses casos, depois de um F11 no modo janela, o app continua achando que o estado anterior vale: o menu mostra o rótulo antigo, Esc não sai da tela cheia e use F11 de novo.
 
 ### F11 é consumido pelo `pkg/ui` no Linux
 
-O shell Linux do `pkg/ui` trata F11 (sem modificadores) sozinho e não entrega a tecla ao app. No modo janela ele alterna a tela cheia sem o app saber, então Esc não sai dela; use F11 de novo. No modo fixado a tecla não faz nada, porque a superfície layer-shell não tem tela cheia. Visto no código de `linux/shell_linux.c` (`key_down_sym_repeat`); ainda não conferido com a tecla real.
+O shell Linux do `pkg/ui` trata F11 (sem modificadores) sozinho e não entrega a tecla ao app (`linux/shell_linux.c`, `key_down_sym_repeat`). No modo janela ele alterna a tela cheia e o app percebe pelo tamanho (acima). Na janela de tela cheia aberta a partir do modo fixado, F11 sai da tela cheia e o relógio volta fixado.
+
+No modo fixado F11 não faz nada, porque a superfície layer-shell não tem tela cheia e a tecla não chega ao app. A história 28 da spec fica incompleta nesse caso: use "Tela cheia" no menu. Ainda não conferido com a tecla real.
 
 Ctrl+Q segue o mesmo caminho e encerra o app, que é o comportamento desejado.
+
+### O botão do menu fica quase transparente, não oculto
+
+O `pkg/ui` não dá foco de teclado a um nó com opacidade zero. Fora do hover e do foco o botão é desenhado com opacidade de 0,4%, que não se vê.
 
 ### O painel de configurações aumenta a janela
 

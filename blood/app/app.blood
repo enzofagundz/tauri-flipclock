@@ -17,6 +17,12 @@ pub enum Msg {
     SkipBackdrop(bool),
     Quit,
     Opened(flipclock.domain.WindowChoice),
+    OpenMenu,
+    CloseMenu,
+    SkipMenuBackdrop(bool),
+    TogglePinned,
+    Covered(bool),
+    FocusMenuButton,
 }
 
 pub struct State {
@@ -27,6 +33,8 @@ pub struct State {
     pub home: flipclock.domain.WindowMode = .Pinned
     pub fullscreen: bool = false
     pub settings_open: bool = false
+    pub menu_open: bool = false
+    pub covering: bool = false
     pub focus: ui.Id = ui.Id.none()
     pub previous: flipclock.domain.Settings = flipclock.domain.Settings {}
     pub restart_needed: bool = false
@@ -127,13 +135,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             s.flips = move running
         }
-        .Change(settings) => {
-            if !s.save_requested { s.previous = s.settings }
-            s.restart_needed = settings.pinned != s.settings.pinned
-            s.save_failed = false
-            s.settings = move settings
-            s.save_requested = true
-        }
+        .Change(settings) => apply_settings(mut s, settings),
         .SaveFailed => {
             s.settings = s.previous
             s.restart_needed = false
@@ -141,19 +143,32 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
         .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
-        .OpenSettings => {
-            if !s.settings_open {
-                s.settings_open = true
-                s.restart_needed = false
-                s.save_failed = false
-                s.focus = control(.Format)
-                cmds.focus(s.focus)
-            }
+        .OpenSettings => open_settings(mut s, mut cmds),
+        .TogglePinned => {
+            open_settings(mut s, mut cmds)
+            apply_settings(mut s, flipclock.domain.Settings { pinned: !s.settings.pinned, ..s.settings })
         }
         .CloseSettings => s.settings_open = false,
         .SkipBackdrop(backwards) => cmds.focus(control(if backwards { .Scale(.Large) } else { .Close })),
+        .OpenMenu => {
+            s.menu_open = true
+            cmds.focus(menu_item(.Settings))
+        }
+        .CloseMenu => {
+            s.menu_open = false
+            cmds.after(std.time.millis(1), .FocusMenuButton)
+        }
+        .SkipMenuBackdrop(backwards) => cmds.focus(menu_item(if backwards { .Quit } else { .Settings })),
+        .FocusMenuButton => cmds.focus(menu_button()),
         .Quit => cmds.quit(),
+        .Covered(covering) => {
+            if covering != s.covering {
+                s.covering = covering
+                s.fullscreen = covering
+            }
+        }
         .Opened(choice) => {
+            s.covering = false
             if s.window_mode() == .Pinned && choice.mode == .Windowed { s.home = .Windowed }
             s.pinned_unavailable = s.pinned_unavailable || choice.pinned_unavailable
             if s.settings_open { cmds.focus(s.focus) }
@@ -180,7 +195,26 @@ priv fn start_flips(mut s: State, move reading: flipclock.domain.Reading, gap: O
     s.reading = .Some(move reading)
 }
 
+priv fn apply_settings(mut s: State, settings: flipclock.domain.Settings) {
+    if !s.save_requested { s.previous = s.settings }
+    s.restart_needed = settings.pinned != s.settings.pinned
+    s.save_failed = false
+    s.settings = settings
+    s.save_requested = true
+}
+
+priv fn open_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.menu_open = false
+    if s.settings_open { return }
+    s.settings_open = true
+    s.restart_needed = false
+    s.save_failed = false
+    s.focus = control(.Format)
+    cmds.focus(s.focus)
+}
+
 priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
+    s.menu_open = false
     if s.fullscreen == fullscreen { return }
     s.fullscreen = fullscreen
     if s.home == .Windowed { cmds.fullscreen() }

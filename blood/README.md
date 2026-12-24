@@ -27,7 +27,7 @@ blood build flipclock.main --release -o flipclock
 ./flipclock
 ```
 
-O relógio abre em modo janela. `Ctrl+,` abre as configurações e `Ctrl+Q` sai; o relógio precisa estar com o foco do teclado (clique nele). "Fixar na tela" vale na abertura seguinte e prende o relógio no canto escolhido. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` força o modo janela. Sobre o F11, veja as limitações.
+O relógio abre em modo janela. Com o ponteiro sobre ele aparece, no canto superior esquerdo, o botão do menu (Configurações, Fixar ou Soltar, Tela cheia, Sair); pelo teclado, Tab e Enter. `Ctrl+,` abre as configurações e `Ctrl+Q` sai; o relógio precisa estar com o foco do teclado (clique nele). "Fixar na tela" vale na abertura seguinte e prende o relógio no canto escolhido. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` força o modo janela. Sobre o F11, veja as limitações.
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 

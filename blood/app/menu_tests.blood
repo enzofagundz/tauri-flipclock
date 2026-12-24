@@ -1,0 +1,324 @@
+namespace flipclock.app
+
+priv fn paint(mut w: ui.Scene<Msg>, state: State) -> str {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let drawn = w.slab.v.decl.bytes.view_of()
+    try { std.text.from_utf8_slice(drawn)?.clone() } catch { std.Malformed { .. } => "not utf-8" }
+}
+
+priv fn send(mut w: ui.Scene<Msg>, mut state: State, input: ui.Input) {
+    let _ = paint(mut w, state)
+    w.input_with(mut state, input, draw, on)
+    let _ = paint(mut w, state)
+}
+
+priv fn alpha(w: ui.Scene<Msg>, id: ui.Id) -> f32 {
+    let .Some(ix) = w.slab.shown.find(id) else { return -1.0 }
+    let at = w.slab.shown.presented[ix]
+    for q in w.slab.out.quads {
+        if q.at == at { break q.alpha }
+    } else { -1.0 }
+}
+
+priv fn unseen(w: ui.Scene<Msg>) -> bool {
+    let at = alpha(w, menu_button())
+    at >= 0.0 && at < 0.005
+}
+
+priv fn bounds(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    w.rect_of(id) ?? ui.Rect { x: -1000.0, y: -1000.0, w: 0.0, h: 0.0 }
+}
+
+priv fn timed() -> State {
+    let stamp = try { std.time.parse_rfc3339("2026-12-31T23:59:59Z")? } catch { std.Malformed { .. } => return State {} }
+    let state = State { home: .Windowed }
+    state.reading = .Some(flipclock.domain.Reading.at(std.time.utc(stamp), state.settings))
+    state
+}
+
+priv fn fitted(state: State) -> ui.Scene<Msg> {
+    let size = flipclock.domain.window_size(state.settings)
+    let w = ui.Scene.open<Msg>(64, size.width, size.height)
+    w.prefer(.Instant)
+    w
+}
+
+test "the menu button shows only while the pointer is over the clock" {
+    let state = timed()
+    let w = fitted(state)
+    let _ = paint(mut w, state)
+    assert unseen(w)
+
+    send(mut w, mut state, .Move { x: 200.0, y: 80.0 })
+    assert alpha(w, menu_button()) == 1.0
+
+    send(mut w, mut state, .Move { x: -1.0, y: -1.0 })
+    assert unseen(w)
+}
+
+priv fn key(mut w: ui.Scene<Msg>, mut state: State, code: ui.KeyIn) {
+    send(mut w, mut state, .Key { key: code, mods: ui.Mods {} })
+}
+
+priv fn click(mut w: ui.Scene<Msg>, mut state: State, x: f32, y: f32) {
+    send(mut w, mut state, .Down { x, y })
+    send(mut w, mut state, .Up { x, y })
+}
+
+test "the menu button is the only keyboard stop of the clock and becomes visible when focused" {
+    for shift in [false, true] {
+        let state = timed()
+        let w = fitted(state)
+        for _ in 0..3 {
+            send(mut w, mut state, .Key { key: .Tab, mods: ui.Mods { shift } })
+            assert w.focused() == menu_button()
+            assert w.focus_visible()
+            assert alpha(w, menu_button()) == 1.0
+        }
+    }
+}
+
+test "the menu button covers no digit, date or AM/PM at any scale" {
+    for scale in [flipclock.domain.Scale.Small, .Medium, .Large] {
+        for flags in 0..8 {
+            let state = timed()
+            state.settings = flipclock.domain.Settings { scale, show_seconds: flags % 2 == 1, show_date: flags / 2 % 2 == 1, format_24h: flags / 4 == 0 }
+            let w = fitted(state)
+            let _ = paint(mut w, state)
+            let button = bounds(w, menu_button())
+            assert button.x >= 0.0 && button.y >= 0.0 && button.x + button.w <= flipclock.domain.PADDING && button.y + button.h <= flipclock.domain.PADDING
+        }
+    }
+}
+
+priv fn open_by_keyboard(mut w: ui.Scene<Msg>, mut state: State) {
+    key(mut w, mut state, .Tab)
+    key(mut w, mut state, .Enter)
+}
+
+test "the menu offers its four actions with focus on the first" {
+    let state = timed()
+    let w = fitted(state)
+    assert !paint(mut w, state).contains("Configurações")
+
+    open_by_keyboard(mut w, mut state)
+
+    let text = paint(mut w, state)
+    for label in ["Configurações", "Fixar", "Tela cheia", "Sair"] {
+        assert text.contains(label)
+    }
+    assert !text.contains("Sair da tela cheia") && !text.contains("Soltar")
+    assert w.focused() == menu_item(.Settings)
+    assert w.focus_visible()
+}
+
+test "the labels follow the saved pinned preference and the fullscreen state" {
+    let state = timed()
+    state.settings = flipclock.domain.Settings { pinned: true }
+    state.fullscreen = true
+    let w = fitted(state)
+
+    open_by_keyboard(mut w, mut state)
+
+    let text = paint(mut w, state)
+    assert text.contains("Soltar") && !text.contains("Fixar")
+    assert text.contains("Sair da tela cheia")
+}
+
+test "the button opens the menu with a click" {
+    let state = timed()
+    let w = fitted(state)
+    send(mut w, mut state, .Move { x: 8.0, y: 8.0 })
+
+    click(mut w, mut state, 8.0, 8.0)
+
+    assert state.menu_open
+}
+
+test "Escape closes the menu before leaving fullscreen and returns to the button" {
+    let state = timed()
+    state.fullscreen = true
+    let w = fitted(state)
+    open_by_keyboard(mut w, mut state)
+
+    key(mut w, mut state, .Escape)
+
+    assert !state.menu_open
+    assert state.fullscreen
+    send(mut w, mut state, .Tick { now_ns: 2_000_000_000 })
+    assert w.focused() == menu_button()
+    assert w.focus_visible()
+
+    key(mut w, mut state, .Escape)
+    assert !state.fullscreen
+}
+
+test "a click outside closes the menu and a click inside keeps it" {
+    let state = timed()
+    let w = fitted(state)
+    open_by_keyboard(mut w, mut state)
+
+    click(mut w, mut state, 2.0, 2.0)
+    assert !state.menu_open
+
+    open_by_keyboard(mut w, mut state)
+    let menu = bounds(w, menu_item(.Settings))
+    click(mut w, mut state, menu.x - 2.0, menu.y - 2.0)
+    assert state.menu_open
+    click(mut w, mut state, bounds(w, menu_button()).x + 400.0, 150.0)
+    assert !state.menu_open
+}
+
+priv fn choose(mut w: ui.Scene<Msg>, mut state: State, which: MenuItem) {
+    open_by_keyboard(mut w, mut state)
+    send(mut w, mut state, .Activate { id: menu_item(which) })
+}
+
+test "Configurações opens the settings panel and closes the menu" {
+    let state = timed()
+    let w = fitted(state)
+
+    choose(mut w, mut state, .Settings)
+
+    assert !state.menu_open && state.settings_open
+    assert w.focused() == control(.Format)
+}
+
+test "Fixar saves the flipped preference and warns that it needs a restart" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        for pinned in [false, true] {
+            let state = timed()
+            state.settings = flipclock.domain.Settings { pinned }
+            let w = ui.Scene.open<Msg>(64, 464.0, 440.0)
+
+            choose(mut w, mut state, .Pin)
+            turn(mut w, mut state)?
+
+            assert !state.menu_open
+            assert SettingsStore.load().pinned == !pinned
+            assert state.window_mode() == .Windowed
+            assert paint(mut w, state).contains("Reinicie o Flipclock para aplicar esta alteração.")
+        }
+    }
+}
+
+test "Tela cheia and Sair da tela cheia toggle fullscreen and close the menu" {
+    let state = timed()
+    let w = fitted(state)
+
+    choose(mut w, mut state, .Fullscreen)
+    assert state.fullscreen && !state.menu_open
+
+    choose(mut w, mut state, .Fullscreen)
+    assert !state.fullscreen && !state.menu_open
+}
+
+test "Sair quits" {
+    let state = timed()
+    let w = fitted(state)
+
+    choose(mut w, mut state, .Quit)
+
+    assert w.quit
+}
+
+test "without layer-shell Fixar is shown disabled and Tab skips it" {
+    let state = timed()
+    state.pinned_unavailable = true
+    let w = fitted(state)
+
+    open_by_keyboard(mut w, mut state)
+
+    assert paint(mut w, state).contains("Fixar (indisponível)")
+    assert w.rect_of(menu_item(.Pin)) is .None
+    key(mut w, mut state, .Tab)
+    assert w.focused() == menu_item(.Fullscreen)
+}
+
+test "Tab and Shift+Tab stay inside the menu and reach every item" {
+    for shift in [false, true] {
+        let state = timed()
+        let w = fitted(state)
+        open_by_keyboard(mut w, mut state)
+        let order: Vec<MenuItem> = if shift { [.Quit, .Fullscreen, .Pin, .Settings] } else { [.Pin, .Fullscreen, .Quit, .Settings] }
+        for which in order {
+            send(mut w, mut state, .Key { key: .Tab, mods: ui.Mods { shift } })
+            assert w.focused() == menu_item(which)
+            assert w.focus_visible()
+        }
+    }
+}
+
+test "the whole menu fits the pinned surface at every scale" {
+    for scale in [flipclock.domain.Scale.Small, .Medium, .Large] {
+        for unavailable in [false, true] {
+            let state = timed()
+            state.settings = flipclock.domain.Settings { scale, pinned: true }
+            state.pinned_unavailable = unavailable
+            let size = flipclock.domain.window_size(state.settings)
+            let w = fitted(state)
+            open_by_keyboard(mut w, mut state)
+            let r = bounds(w, ui.key("root").child("menu").child("place").child("anchor").child("list"))
+            assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= size.width && r.y + r.h <= size.height
+            assert !state.needs_reopen(state.window_spec())
+        }
+    }
+}
+
+priv fn covered(mut w: ui.Scene<Msg>, mut state: State, now: bool) {
+    ui.dispatch_with(mut w, mut state, .Covered(now), draw, on)
+    let _ = paint(mut w, state)
+}
+
+test "a fullscreen toggle the app did not ask for updates the menu label and Escape" {
+    let state = timed()
+    let w = fitted(state)
+    let sh = ui.FakeShell {}
+
+    covered(mut w, mut state, true)
+    assert state.fullscreen
+    open_by_keyboard(mut w, mut state)
+    assert paint(mut w, state).contains("Sair da tela cheia")
+
+    covered(mut w, mut state, false)
+    assert !state.fullscreen && paint(mut w, state).contains("Tela cheia")
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    assert sh.fullscreens == 0
+}
+
+test "the fullscreen request still pending on the compositor is not undone by the window size" {
+    let state = timed()
+    let w = fitted(state)
+
+    choose(mut w, mut state, .Fullscreen)
+    covered(mut w, mut state, false)
+    assert state.fullscreen
+
+    covered(mut w, mut state, true)
+    assert state.fullscreen
+}
+
+test "F11 on the fullscreen window opened from pinned mode brings the pinned surface back" {
+    let state = State {}
+    let w = fitted(state)
+    ui.dispatch_with(mut w, mut state, .ToggleFullscreen, draw, on)
+    ui.dispatch_with(mut w, mut state, .Opened(flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: false }), draw, on)
+    covered(mut w, mut state, true)
+
+    covered(mut w, mut state, false)
+
+    assert state.window_mode() == .Pinned
+}
+
+test "reopening a window forgets whether the previous one covered the display" {
+    let state = timed()
+    let w = fitted(state)
+    covered(mut w, mut state, true)
+    covered(mut w, mut state, false)
+    state.covering = true
+
+    ui.dispatch_with(mut w, mut state, .Opened(flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: false }), draw, on)
+
+    assert !state.covering
+}
