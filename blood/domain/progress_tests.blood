@@ -53,6 +53,16 @@ test "a new track has to show its own position advancing" {
     assert line(state) == "1:31/1:40"
 }
 
+test "a cover that changes during the same track keeps the progress" {
+    let state = NowPlayingState {}
+    state.hear(at(.Some(1_000), .Some(120_000), .Playing, "Song"))
+    state.hear(at(.Some(2_000), .Some(120_000), .Playing, "Song"))
+
+    state.hear(PlayersReport { players: [PlayerSnapshot { bus_name: ZEN, status: .Playing, track: Track { title: "Song", art_url: "file:///tmp/cover" }, position_ms: .Some(3_000), duration_ms: .Some(120_000) }] })
+
+    assert line(state) == "0:03/2:00"
+}
+
 test "the elapsed time never passes the duration" {
     let state = NowPlayingState {}
     state.hear(at(.Some(1_000), .Some(120_000), .Playing, "Song"))

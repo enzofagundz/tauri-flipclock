@@ -108,6 +108,7 @@ priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textu
             }
             if load_strips(mut sh, textures, mut state.art, state.wanted_strips()) { scene.invalidate() }
         }
+        if load_cover_texture(mut sh, mut state.art, state.cover, state.cover_serial) { scene.invalidate() }
         let kind = scene.step_host_with(state, mut sh, flipclock.app.draw)
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
             let _ = sh.present(mut scene, kind, scene.wants_frame())

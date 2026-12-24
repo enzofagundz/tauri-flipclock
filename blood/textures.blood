@@ -135,6 +135,20 @@ fn load_strips(mut sh: ui.Window, textures: flipclock.Textures, mut art: flipclo
     changed
 }
 
+fn load_cover_texture(mut sh: ui.Window, mut art: flipclock.app.Art, cover: Option<flipclock.domain.Cover>, serial: u64) -> bool needs { ui.WindowHost } {
+    if art.cover_serial == serial { return false }
+    if cover is .Some(found) {
+        let uploaded = sh.replace_image(art.cover, found.pixels.view_of(), flipclock.domain.COVER_PX, flipclock.domain.COVER_PX)
+        if uploaded.is_none() { sh.release_image(art.cover) }
+        art.cover = uploaded
+    } else {
+        sh.release_image(art.cover)
+        art.cover = ui.ImageId.none()
+    }
+    art.cover_serial = serial
+    true
+}
+
 fn reduced_motion() -> bool needs { std.sys.Process, std.sys.Stdio } {
     flipclock.domain.portal_prefers_reduced_motion(
         portal_setting("org.gnome.desktop.a11y.interface", "reduced-motion"),
