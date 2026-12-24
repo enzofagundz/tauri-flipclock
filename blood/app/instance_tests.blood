@@ -1,0 +1,47 @@
+namespace flipclock.app
+
+test "a second launch gives way while the first instance is running" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("flipclock-instance")?
+        let first = claim(.Some(dir.path().clone()))
+
+        assert claim_name(claim(.Some(dir.path().clone()))) == "secondary"
+        assert claim_name(move first) == "primary"
+
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+test "the app opens again once the running instance is gone, even with its lock file left behind" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("flipclock-instance")?
+        release(claim(.Some(dir.path().clone())))
+
+        assert claim_name(claim(.Some(dir.path().clone()))) == "primary"
+
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+test "the app still opens when the lock cannot be created" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("flipclock-instance")?
+        let missing = std.path.join(dir.path(), "missing")
+
+        assert claim_name(claim(.Some(move missing))) == "unguarded"
+        assert claim_name(claim(.None)) == "unguarded"
+
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+priv fn claim_name(move c: Claim) -> str needs { std.sys.Fs } {
+    match move c {
+        .Primary(fd) => {
+            release(.Primary(move fd))
+            "primary"
+        }
+        .Secondary => "secondary"
+        .Unguarded => "unguarded"
+    }
+}

@@ -31,9 +31,14 @@ O wrapper `blood/tools/wgpu-cc`, usado como `BLOOD_CC`, remove essa flag. Isso v
 
 Por isso o app usa um laço próprio. A estrutura está descrita em `blood/README.md`.
 
+### Abrir de novo não traz a janela para frente
+
+A segunda abertura avisa no `stderr` que o Flipclock já está em execução e encerra, mas a janela existente continua onde estava. No Wayland, levantar uma janela depende do protocolo `xdg-activation`, que o `pkg/ui` não implementa (não há nenhuma referência a ele no código do pacote). Pelo menu do sistema, a segunda abertura não mostra aviso nenhum.
+
+A instância única é um `flock` em `$XDG_RUNTIME_DIR/flipclock.lock`, liberado pelo kernel quando o processo morre. Sem `XDG_RUNTIME_DIR`, ou se a trava não puder ser criada, o app abre sem a proteção.
+
 ## A verificar
 
-- Trazer para frente a instância já aberta.
 - Detectar a preferência por menos movimento.
 - Layer-shell, região de entrada e reabertura da janela.
 - Aparência do flip.
