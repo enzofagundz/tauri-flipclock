@@ -4,7 +4,8 @@ priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
 priv const PINNED: bool = true
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
-    provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live } {
+    let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
+    provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, flipclock.app.SettingsStore.File(preferences) } {
         match move flipclock.app.claim(std.sys.Env.var("XDG_RUNTIME_DIR")) {
             .Primary(fd) => {
                 let status = run_reporting()
@@ -20,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Proc
     }
 }
 
-priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } {
     try { run()? } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
@@ -29,9 +30,10 @@ priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
     }
 }
 
-priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } fails { std.sys.IoError } {
     let home: flipclock.domain.WindowMode = if PINNED { .Pinned } else { .Windowed }
-    let state = flipclock.app.State { home, reduced_motion: reduced_motion() }
+    let settings = flipclock.app.SettingsStore.load()
+    let state = flipclock.app.State { settings, home, reduced_motion: reduced_motion() }
     let textures = flipclock.Textures {}
     loop {
         match run_window(mut state, mut textures)? {
@@ -47,9 +49,10 @@ priv enum WindowEnd {
     Exit(u8)
 }
 
-priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let w = flipclock.app.WINDOW_W
-    let h = flipclock.app.WINDOW_H
+priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
+    let size = flipclock.domain.window_size(state.settings)
+    let w = size.width
+    let h = size.height
     let mode = state.window_mode()
     let (sh, choice) = open_surface(mode == .Pinned, w, h)
     if !sh.is_open() {

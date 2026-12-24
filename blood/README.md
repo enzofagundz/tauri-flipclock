@@ -31,6 +31,10 @@ O relógio abre fixado no canto superior direito. `FLIPCLOCK_DISABLE_LAYER_SHELL
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 
+## Preferências
+
+Ficam em `$XDG_CONFIG_HOME/flipclock/preferencias.json` (sem a variável, `~/.config`), separadas do `settings.json` da versão em Rust. Campo ausente ou inválido volta ao padrão, e a gravação troca o arquivo de uma vez.
+
 ## RPM
 
 Com a preparação acima feita, além de `rpm-build`, `patchelf` e `desktop-file-utils`:

@@ -1,0 +1,167 @@
+namespace flipclock.app
+
+@derive(Copy)
+priv struct Look {
+    main: flipclock.domain.CardFace
+    seconds: flipclock.domain.CardFace
+    meridiem_pt: f32
+}
+
+priv fn card_face(size: flipclock.domain.Size, digit_pt: f32, radius: f32) -> flipclock.domain.CardFace {
+    flipclock.domain.CardFace { width: size.width, height: size.height, digit_pt, radius }
+}
+
+priv fn look(scale: flipclock.domain.Scale) -> Look {
+    let digit_pt: f32 = match scale {
+        .Small => 54.0,
+        .Medium => 82.0,
+        .Large => 124.0,
+    }
+    let radius: f32 = match scale {
+        .Small => 5.0,
+        .Medium => 6.0,
+        .Large => 8.0,
+    }
+    let meridiem_pt: f32 = match scale {
+        .Small => 9.0,
+        .Medium => 11.0,
+        .Large => 14.0,
+    }
+    Look {
+        main: card_face(flipclock.domain.card_size(scale), digit_pt, radius),
+        seconds: card_face(flipclock.domain.seconds_card_size(scale), digit_pt * 0.66, radius),
+        meridiem_pt,
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
+    if s.fullscreen { v.key(ui.KeyIn.Escape, ui.Mods {}, .LeaveFullscreen) }
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080a, 1.0)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: panel }) { mut v =>
+        if s.reading is .Some(reading) {
+            let size = flipclock.domain.window_size(s.settings)
+            v.stack("panel", ui.Box { w: .Fixed { pt: size.width }, h: .Fixed { pt: size.height } }) { mut v =>
+                content(mut v, s, reading)
+                if reading.meridiem is .Some(meridiem) { corner(mut v, s.settings, meridiem) }
+            }
+        }
+    }
+}
+
+priv fn content(mut v: ui.View<Msg>, s: State, reading: flipclock.domain.Reading) {
+    let settings = s.settings
+    let faces = look(settings.scale)
+    let pad = ui.Insets.all(flipclock.domain.PADDING)
+    v.col("content", ui.Box { w: .Fill, h: .Fill, gap: flipclock.domain.DATE_GAP, align: .Center, pad }) { mut v =>
+        v.row("clock", ui.Box { w: .Hug, gap: flipclock.domain.GAP, align: .End }) { mut v =>
+            pair(mut v, s, "hour", 0, reading.hour, faces.main)
+            colon(mut v, "colon", faces.main)
+            pair(mut v, s, "minute", 2, reading.minute, faces.main)
+            if settings.show_seconds {
+                colon(mut v, "seconds-colon", faces.main)
+                pair(mut v, s, "second", 4, reading.second, faces.seconds)
+            }
+        }
+        if settings.show_date { date(mut v, reading.date, faces.meridiem_pt + 2.0) }
+    }
+}
+
+priv fn corner(mut v: ui.View<Msg>, settings: flipclock.domain.Settings, meridiem: str) {
+    let faces = look(settings.scale)
+    let top: f32 = if settings.show_seconds {
+        flipclock.domain.PADDING + faces.main.height - faces.seconds.height - faces.meridiem_pt - 2.0
+    } else {
+        flipclock.domain.PADDING - faces.meridiem_pt
+    }
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8d8a83, 1.0))
+        font: ui.Font.aligned(faces.meridiem_pt, ui.FACE_USER, .Center)
+    })
+    let pad = ui.Insets { left: 0.0, top, right: flipclock.domain.PADDING, bottom: 0.0 }
+    v.col("corner", ui.Box { w: .Fill, h: .Fill, align: .End, pad }) { mut v =>
+        v.col("meridiem", ui.Box { w: .Hug, h: .Fixed { pt: faces.meridiem_pt }, align: .Center, justify: .Center }) { mut v =>
+            v.text("label", meridiem, ink)
+        }
+    }
+}
+
+priv fn date(mut v: ui.View<Msg>, day: str, pt: f32) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xb6b2a8, 1.0))
+        font: ui.Font.aligned(pt, ui.FACE_USER, .Center)
+    })
+    v.col("date", ui.Box { w: .Hug, h: .Fixed { pt: flipclock.domain.DATE_HEIGHT }, align: .Center, justify: .Center }) { mut v =>
+        v.text("day", day, ink)
+    }
+}
+
+priv fn pair(mut v: ui.View<Msg>, s: State, key: str, first: u64, digits: str, face: flipclock.domain.CardFace) {
+    v.row(key, ui.Box { w: .Hug, gap: flipclock.domain.GAP }) { mut v =>
+        card(mut v, s, "tens", first, digits[0..1], face)
+        card(mut v, s, "ones", first + 1, digits[1..2], face)
+    }
+}
+
+priv fn card(mut v: ui.View<Msg>, s: State, key: str, position: u64, digit: str, face: flipclock.domain.CardFace) {
+    if s.art.faces.get_view(flipclock.app.face_index(position)) is .Some(art) && art.face == face {
+        image_card(mut v, s, art, key, position)
+    } else {
+        text_card(mut v, key, digit, face)
+    }
+}
+
+priv fn face_box(face: flipclock.domain.CardFace) -> ui.Box {
+    ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height }, align: .Center }
+}
+
+priv fn image_card(mut v: ui.View<Msg>, s: State, art: flipclock.app.FaceArt, key: str, position: u64) {
+    let face = art.face
+    let half = ui.Size { w: face.width, h: face.height / 2.0 }
+    let digit = s.digit_at(position)
+    let flip = s.flip_at(position)
+    let below = if flip is .Some(running) { running.from.to_u64() } else { digit }
+    v.stack(key, ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height } }) { mut v =>
+        v.col("faces", face_box(face)) { mut v =>
+            v.image("top", half, art.halves[flipclock.app.half_index(flipclock.app.Half { digit, upper: true })])
+            v.image("bottom", half, art.halves[flipclock.app.half_index(flipclock.app.Half { digit: below, upper: false })])
+        }
+        if flip is .Some(running) && s.art.loaded[position] == .Some(s.leaf_half(running)) {
+            leaf(mut v, s, art, running)
+        }
+    }
+}
+
+priv fn leaf(mut v: ui.View<Msg>, s: State, art: flipclock.app.FaceArt, flip: flipclock.domain.Flip) {
+    let face = art.face
+    let angle = flipclock.domain.leaf_at(flip.progress(s.now_ns))
+    let layout = flipclock.domain.leaf_strips(face.width, face.height / 2.0, art.rows, angle.upper, angle.theta)
+    v.col("leaf", face_box(face)) { mut v =>
+        v.spacer("lead", .Fixed { pt: face.width }, .Fixed { pt: layout.lead })
+        for i in 0..layout.strips.len() {
+            let strip = layout.strips[i]
+            v.image("strip-$i", ui.Size { w: strip.width, h: strip.height }, s.art.strips[flip.position * flipclock.domain.STRIPS + i])
+        }
+    }
+}
+
+priv fn text_card(mut v: ui.View<Msg>, key: str, digit: str, face: flipclock.domain.CardFace) {
+    let surface = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x232329, 1.0)), radius: face.radius })
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xf3f0e7, 1.0))
+        font: ui.Font.aligned(face.digit_pt, ui.FACE_USER, .Center)
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height }, align: .Center, justify: .Center, style: surface }) { mut v =>
+        v.text("digit", digit, ink)
+    }
+}
+
+priv fn colon(mut v: ui.View<Msg>, key: str, face: flipclock.domain.CardFace) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x7d7a73, 1.0))
+        font: ui.Font.aligned(face.digit_pt / 2.0, ui.FACE_USER, .Center)
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: flipclock.domain.COLON_WIDTH }, h: .Fixed { pt: face.height }, align: .Center, justify: .Center }) { mut v =>
+        v.text("dots", ":", ink)
+    }
+}

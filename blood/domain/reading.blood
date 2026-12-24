@@ -4,18 +4,39 @@ namespace flipclock.domain
 pub struct Reading {
     pub hour: str
     pub minute: str
+    pub second: str
+    pub date: str
+    pub meridiem: Option<str>
 }
 
-pub fn Reading.at(moment: std.time.DateTime) -> flipclock.domain.Reading {
+pub fn Reading.at(moment: std.time.DateTime, settings: flipclock.domain.Settings) -> flipclock.domain.Reading {
     let hour: u8 = moment.time.hour
     let minute: u8 = moment.time.minute
-    flipclock.domain.Reading { hour: two_digits(hour), minute: two_digits(minute) }
+    let second: u8 = moment.time.second
+    let day: u8 = moment.date.day
+    let month: u8 = moment.date.month
+    let meridiem: Option<str> = if settings.format_24h { .None } else if hour < 12 { .Some("AM") } else { .Some("PM") }
+    let shown = if settings.format_24h { hour } else if hour % 12 == 0 { 12 } else { hour % 12 }
+    flipclock.domain.Reading {
+        hour: two_digits(shown),
+        minute: two_digits(minute),
+        second: two_digits(second),
+        date: "${two_digits(day)}/${two_digits(month)}/${four_digits(moment.date.year)}",
+        meridiem,
+    }
 }
 
 priv fn two_digits(n: u8) -> str {
     if n < 10 { "0$n" } else { "$n" }
 }
 
-pub fn Reading.digits(r: flipclock.domain.Reading) -> str {
-    "${r.hour}${r.minute}"
+priv fn four_digits(year: i32) -> str {
+    let text = "$year"
+    let padded = "000$text"
+    if text.len() >= 4 { text } else { padded[padded.len() - 4..padded.len()].clone() }
+}
+
+pub fn Reading.digits(r: flipclock.domain.Reading, show_seconds: bool) -> str {
+    let seconds = if show_seconds { r.second.clone() } else { "" }
+    "${r.hour}${r.minute}$seconds"
 }

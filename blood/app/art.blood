@@ -1,7 +1,5 @@
 namespace flipclock.app
 
-pub const MAIN_FACE: flipclock.domain.CardFace = flipclock.domain.CardFace { width: 96.0, height: 136.0, digit_pt: 82.0, radius: 6.0 }
-
 priv const MAIN_POSITIONS: u64 = 4
 pub const POSITIONS: u64 = 6
 

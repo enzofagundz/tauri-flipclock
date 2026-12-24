@@ -1,0 +1,20 @@
+namespace flipclock.domain
+
+priv fn size(scale: flipclock.domain.Scale, show_seconds: bool, show_date: bool) -> str {
+    let s = window_size(Settings { scale, show_seconds, show_date })
+    "${s.width}x${s.height}"
+}
+
+test "the window fits HH:MM at each scale" {
+    assert size(.Small, false, false) == "336.0x124.0"
+    assert size(.Medium, false, false) == "464.0x168.0"
+    assert size(.Large, false, false) == "656.0x236.0"
+}
+
+test "seconds widen the window and the date makes it taller" {
+    assert size(.Medium, true, false) == "632.0x168.0"
+    assert size(.Medium, false, true) == "464.0x204.0"
+    assert size(.Medium, true, true) == "632.0x204.0"
+    assert size(.Small, true, true) == "464.0x160.0"
+    assert size(.Large, true, true) == "888.0x272.0"
+}

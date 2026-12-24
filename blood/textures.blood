@@ -96,6 +96,9 @@ fn load_textures(mut sh: ui.Window, mut textures: flipclock.Textures, mut art: f
         }
         uploaded.push(flipclock.app.FaceArt { face: faces[i], rows: flipclock.domain.strip_rows(cards[i].rows), halves: move ids })
     }
+    for i in cards.len()..art.faces.len() {
+        for id in art.faces[i].halves { sh.release_image(id) }
+    }
     art.faces = move uploaded
 
     while art.strips.len() < flipclock.app.POSITIONS * flipclock.domain.STRIPS { art.strips.push(ui.ImageId.none()) }

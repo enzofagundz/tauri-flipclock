@@ -1,25 +1,23 @@
 namespace flipclock.app
 
-pub const WINDOW_W: f32 = 464.0
-pub const WINDOW_H: f32 = 168.0
-
-priv const COLON_W: f32 = 16.0
-priv const GAP: f32 = 8.0
 priv const IDLE_POLL_MS: u64 = 200
 priv const FLIP_POLL_MS: u64 = 8
 priv const DIGIT_ZERO: u8 = '0'
 
 @derive(Eq)
 pub enum Msg {
-    Read(flipclock.domain.Reading, Option<std.time.Duration>, u64)
-    Frame(u64)
-    ToggleFullscreen
-    LeaveFullscreen
-    Opened(flipclock.domain.WindowChoice)
+    Read(flipclock.domain.Reading, Option<std.time.Duration>, u64),
+    Frame(u64),
+    Change(flipclock.domain.Settings),
+    ToggleFullscreen,
+    LeaveFullscreen,
+    Opened(flipclock.domain.WindowChoice),
 }
 
 pub struct State {
+    pub settings: flipclock.domain.Settings = flipclock.domain.Settings {}
     pub reading: Option<flipclock.domain.Reading> = .None
+    pub save_requested: bool = false
     pub pinned_unavailable: bool = false
     pub home: flipclock.domain.WindowMode = .Pinned
     pub fullscreen: bool = false
@@ -30,18 +28,25 @@ pub struct State {
     pub art: flipclock.app.Art = flipclock.app.Art {}
 }
 
-priv fn State.leaf_half(s: State, flip: flipclock.domain.Flip) -> flipclock.app.Half {
+pub fn State.leaf_half(s: State, flip: flipclock.domain.Flip) -> flipclock.app.Half {
     let upper = flipclock.domain.leaf_at(flip.progress(s.now_ns)).upper
     let digit = if upper { flip.from.to_u64() } else { s.digit_at(flip.position) }
     flipclock.app.Half { digit, upper }
 }
 
-priv fn State.digit_at(s: State, position: u64) -> u64 {
-    if s.reading is .Some(reading) { (reading.digits().byte(position) - DIGIT_ZERO).to_u64() } else { 0 }
+priv fn State.digits(s: State) -> str {
+    if s.reading is .Some(reading) { reading.digits(s.settings.show_seconds) } else { "" }
+}
+
+pub fn State.digit_at(s: State, position: u64) -> u64 {
+    (s.digits().byte(position) - DIGIT_ZERO).to_u64()
 }
 
 pub fn State.card_faces(s: State) -> Vec<flipclock.domain.CardFace> {
-    [flipclock.app.MAIN_FACE]
+    let faces = look(s.settings.scale)
+    let out: Vec<flipclock.domain.CardFace> = [faces.main]
+    if s.settings.show_seconds { out.push(faces.seconds) }
+    out
 }
 
 pub fn State.wanted_strips(s: State) -> Vec<flipclock.app.Wanted> {
@@ -65,94 +70,9 @@ pub fn State.window_mode(s: State) -> flipclock.domain.WindowMode {
     if s.fullscreen { .Windowed } else { s.home }
 }
 
-pub fn draw(s: State, mut v: ui.View<Msg>) {
-    v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
-    if s.fullscreen { v.key(ui.KeyIn.Escape, ui.Mods {}, .LeaveFullscreen) }
-    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080a, 1.0)) })
-    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: panel }) { mut v =>
-        if s.reading is .Some(reading) {
-            v.row("clock", ui.Box { w: .Hug, gap: GAP, align: .Center }) { mut v =>
-                pair(mut v, s, "hour", 0, reading.hour)
-                colon(mut v)
-                pair(mut v, s, "minute", 2, reading.minute)
-            }
-        }
-    }
-}
-
-priv fn pair(mut v: ui.View<Msg>, s: State, key: str, first: u64, digits: str) {
-    v.row(key, ui.Box { w: .Hug, gap: GAP }) { mut v =>
-        card(mut v, s, "tens", first, digits[0..1])
-        card(mut v, s, "ones", first + 1, digits[1..2])
-    }
-}
-
-priv fn card(mut v: ui.View<Msg>, s: State, key: str, position: u64, digit: str) {
-    if s.art.faces.get_view(flipclock.app.face_index(position)) is .Some(art) {
-        image_card(mut v, s, art, key, position)
-    } else {
-        text_card(mut v, key, digit, flipclock.app.MAIN_FACE)
-    }
-}
-
-priv fn face_box(face: flipclock.domain.CardFace) -> ui.Box {
-    ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height }, align: .Center }
-}
-
-priv fn image_card(mut v: ui.View<Msg>, s: State, art: flipclock.app.FaceArt, key: str, position: u64) {
-    let face = art.face
-    let half = ui.Size { w: face.width, h: face.height / 2.0 }
-    let digit = s.digit_at(position)
-    let flip = s.flip_at(position)
-    let below = if flip is .Some(running) { running.from.to_u64() } else { digit }
-    v.stack(key, ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height } }) { mut v =>
-        v.col("faces", face_box(face)) { mut v =>
-            v.image("top", half, art.halves[flipclock.app.half_index(flipclock.app.Half { digit, upper: true })])
-            v.image("bottom", half, art.halves[flipclock.app.half_index(flipclock.app.Half { digit: below, upper: false })])
-        }
-        if flip is .Some(running) && s.art.loaded[position] == .Some(s.leaf_half(running)) {
-            leaf(mut v, s, art, running)
-        }
-    }
-}
-
-priv fn leaf(mut v: ui.View<Msg>, s: State, art: flipclock.app.FaceArt, flip: flipclock.domain.Flip) {
-    let face = art.face
-    let angle = flipclock.domain.leaf_at(flip.progress(s.now_ns))
-    let layout = flipclock.domain.leaf_strips(face.width, face.height / 2.0, art.rows, angle.upper, angle.theta)
-    v.col("leaf", face_box(face)) { mut v =>
-        v.spacer("lead", .Fixed { pt: face.width }, .Fixed { pt: layout.lead })
-        for i in 0..layout.strips.len() {
-            let strip = layout.strips[i]
-            v.image("strip-$i", ui.Size { w: strip.width, h: strip.height }, s.art.strips[flip.position * flipclock.domain.STRIPS + i])
-        }
-    }
-}
-
-priv fn text_card(mut v: ui.View<Msg>, key: str, digit: str, face: flipclock.domain.CardFace) {
-    let surface = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x232329, 1.0)), radius: face.radius })
-    let ink = v.style(ui.Style {
-        color: .Some(ui.Color.from_rgb(0xf3f0e7, 1.0))
-        font: ui.Font.aligned(face.digit_pt, ui.FACE_USER, .Center)
-    })
-    v.col(key, ui.Box { w: .Fixed { pt: face.width }, h: .Fixed { pt: face.height }, align: .Center, justify: .Center, style: surface }) { mut v =>
-        v.text("digit", digit, ink)
-    }
-}
-
-priv fn colon(mut v: ui.View<Msg>) {
-    let ink = v.style(ui.Style {
-        color: .Some(ui.Color.from_rgb(0x7d7a73, 1.0))
-        font: ui.Font.aligned(flipclock.app.MAIN_FACE.digit_pt / 2.0, ui.FACE_USER, .Center)
-    })
-    v.col("colon", ui.Box { w: .Fixed { pt: COLON_W }, h: .Fixed { pt: flipclock.app.MAIN_FACE.height }, align: .Center, justify: .Center }) { mut v =>
-        v.text("dots", ":", ink)
-    }
-}
-
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
-        .Read(reading, gap, now_ns) => start_flips(mut s, move reading, gap, now_ns)
+        .Read(reading, gap, now_ns) => start_flips(mut s, move reading, gap, now_ns),
         .Frame(now_ns) => {
             s.now_ns = now_ns
             let running: Vec<flipclock.domain.Flip> = []
@@ -161,8 +81,12 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             s.flips = move running
         }
-        .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen)
-        .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false)
+        .Change(settings) => {
+            s.settings = move settings
+            s.save_requested = true
+        }
+        .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
+        .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
         .Opened(choice) => {
             if s.window_mode() == .Pinned && choice.mode == .Windowed { s.home = .Windowed }
             s.pinned_unavailable = s.pinned_unavailable || choice.pinned_unavailable
@@ -173,13 +97,15 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 }
 
 priv fn start_flips(mut s: State, move reading: flipclock.domain.Reading, gap: Option<std.time.Duration>, now_ns: u64) {
-    let before = if s.reading is .Some(shown) { shown.digits() } else { "" }
-    let after = reading.digits()
+    let before = s.digits()
+    let after = reading.digits(s.settings.show_seconds)
     let flipping = flipclock.domain.flipping_digits(before, after, gap, s.reduced_motion)
     let flips: Vec<flipclock.domain.Flip> = []
     for i in 0..after.len() {
         if flipping[i] {
             flips.push(flipclock.domain.Flip { position: i, from: before.byte(i) - DIGIT_ZERO, started_ns: now_ns })
+        } else if i < before.len() && before.byte(i) == after.byte(i) && s.flip_at(i) is .Some(running) {
+            flips.push(running)
         }
     }
     s.now_ns = now_ns
@@ -193,13 +119,19 @@ priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
     if s.home == .Windowed { cmds.fullscreen() }
 }
 
-pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock } fails { std.sys.IoError } {
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+    if s.save_requested {
+        s.save_requested = false
+        try { SettingsStore.save(s.settings)? } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("flipclock: não foi possível salvar as preferências; o arquivo anterior foi mantido")
+        }
+    }
     let wall = std.sys.Clock.wall()
     let now_ns = std.sys.Clock.now()
     let gap: Option<std.time.Duration> = if s.observed is .Some(last) { .Some(std.time.between(last, wall)) } else { .None }
     s.observed = .Some(wall)
     if !s.flips.is_empty() { ui.dispatch_with(mut w, mut s, .Frame(now_ns), draw, on) }
-    let now = flipclock.domain.Reading.at(std.time.local(wall)?)
+    let now = flipclock.domain.Reading.at(std.time.local(wall)?, s.settings)
     if s.reading is .Some(shown) && shown == now { return }
     ui.dispatch_with(mut w, mut s, .Read(move now, gap, now_ns), draw, on)
 }
