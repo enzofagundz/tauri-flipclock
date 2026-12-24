@@ -22,10 +22,12 @@ Dentro de `blood/`:
 export BLOOD_CC="$HOME/.local/wgpu-native/bin/wgpu-cc"
 blood test
 blood check
-blood lint main.blood app/*.blood domain/*.blood
+blood lint *.blood app/*.blood domain/*.blood
 blood build flipclock.main --release -o flipclock
 ./flipclock
 ```
+
+O relógio abre fixado no canto superior direito. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` força o modo janela. O relógio fixado ainda não tem como ser fechado pela interface: encerre o processo.
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 
@@ -35,7 +37,8 @@ O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à
 |---|---|
 | `domain/` | `flipclock.domain`: funções puras, sem serviços |
 | `app/` | `flipclock.app`: estado, mensagens, `draw`, `on` e `turn` |
-| `main.blood` | janela, fonte, serviços reais e o laço |
+| `main.blood` | fonte, serviços reais e o laço |
+| `surface.blood` | abre o relógio fixado (layer-shell) ou em janela |
 
 ## Laço
 

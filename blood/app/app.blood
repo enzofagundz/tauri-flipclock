@@ -14,6 +14,7 @@ pub enum Msg { Read(flipclock.domain.Reading) }
 
 pub struct State {
     pub reading: Option<flipclock.domain.Reading> = .None
+    pub pinned_unavailable: bool = false
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
