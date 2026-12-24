@@ -29,6 +29,20 @@ blood build flipclock.main --release -o flipclock
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 
+## RPM
+
+Com a preparação acima feita, além de `rpm-build`, `patchelf` e `desktop-file-utils`:
+
+```sh
+./tools/build-rpm.sh
+sudo dnf install ./dist/flipclock-0.3.0-1.fc*.x86_64.rpm
+sudo dnf remove flipclock
+```
+
+O script compila o binário e monta o pacote em `dist/`. A versão vem de `package.blood` e é maior que a do RPM do Tauri, então a instalação substitui o pacote antigo. Para reinstalar a mesma versão, use `sudo dnf reinstall`.
+
+O pacote instala o binário, a entrada de menu, os ícones, a fonte em `/usr/share/flipclock` e as licenças em `/usr/share/licenses/flipclock`. O `wgpu-native` é ligado estaticamente. A remoção não apaga as configurações do usuário. O binário exige um processador x86-64-v3.
+
 ## Organização
 
 | Pasta | Conteúdo |
