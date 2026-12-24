@@ -70,7 +70,7 @@ test "a changed preference is applied at once and saved" {
     }
 }
 
-test "a preference that cannot be saved still applies and the clock keeps running" {
+test "a preference that cannot be saved is rolled back and the clock keeps running" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/file/preferencias.json") } {
         std.sys.Fs.make_dir_all("/cfg")?
         std.sys.write_text("/cfg/file", "not a folder")?
@@ -82,7 +82,7 @@ test "a preference that cannot be saved still applies and the clock keeps runnin
         advance(0, 0, 1)
         turn(mut w, mut state)?
 
-        assert screen_text(mut w, state) == "00:00:01"
+        assert screen_text(mut w, state) == "00:00"
         assert SettingsStore.load() == flipclock.domain.Settings {}
     }
 }
@@ -109,7 +109,7 @@ priv fn cut_content(scale: flipclock.domain.Scale, show_seconds: bool, show_date
     let sh = ui.FakeShell {}
     let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
 
-    let panel = ui.key("root").child("panel")
+    let panel = ui.key("root").child("face").child("panel")
     let clock = panel.child("content").child("clock")
     let window = ui.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
     let card = flipclock.domain.card_size(scale)

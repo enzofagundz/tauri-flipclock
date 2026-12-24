@@ -4,8 +4,13 @@ namespace flipclock.app
 pub enum Msg {
     Read(flipclock.domain.Reading),
     Change(flipclock.domain.Settings),
+    SaveFailed,
     ToggleFullscreen,
     LeaveFullscreen,
+    OpenSettings,
+    CloseSettings,
+    SkipBackdrop(bool),
+    Quit,
     Opened(flipclock.domain.WindowChoice),
 }
 
@@ -16,6 +21,44 @@ pub struct State {
     pub pinned_unavailable: bool = false
     pub home: flipclock.domain.WindowMode = .Pinned
     pub fullscreen: bool = false
+    pub settings_open: bool = false
+    pub focus: ui.Id = ui.Id.none()
+    pub previous: flipclock.domain.Settings = flipclock.domain.Settings {}
+    pub restart_needed: bool = false
+    pub save_failed: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct WindowSpec {
+    pub mode: flipclock.domain.WindowMode
+    pub size: flipclock.domain.Size
+    pub corner: flipclock.domain.Corner
+}
+
+pub fn State.start(settings: flipclock.domain.Settings) -> State {
+    let home: flipclock.domain.WindowMode = if settings.pinned { .Pinned } else { .Windowed }
+    State { settings, home }
+}
+
+pub fn State.window_spec(s: State) -> WindowSpec {
+    let mode = s.window_mode()
+    let clock = flipclock.domain.window_size(s.settings)
+    let size = if s.settings_open {
+        flipclock.domain.Size { width: std.num.max(clock.width, PANEL_SIZE.width), height: std.num.max(clock.height, PANEL_SIZE.height) }
+    } else {
+        clock
+    }
+    let corner: flipclock.domain.Corner = if mode == .Pinned { s.settings.corner } else { .TopRight }
+    WindowSpec { mode, size, corner }
+}
+
+pub fn State.needs_reopen(s: State, open: WindowSpec) -> bool {
+    let wanted = s.window_spec()
+    wanted.mode != open.mode || (!s.fullscreen && wanted != open)
+}
+
+pub fn State.remember_focus(mut s: State, focused: ui.Id) {
+    if s.settings_open && is_control(focused) { s.focus = focused }
 }
 
 pub fn State.window_mode(s: State) -> flipclock.domain.WindowMode {
@@ -26,14 +69,35 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match move msg {
         .Read(reading) => s.reading = .Some(move reading),
         .Change(settings) => {
+            if !s.save_requested { s.previous = s.settings }
+            s.restart_needed = settings.pinned != s.settings.pinned
+            s.save_failed = false
             s.settings = move settings
             s.save_requested = true
         }
+        .SaveFailed => {
+            s.settings = s.previous
+            s.restart_needed = false
+            s.save_failed = true
+        }
         .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
         .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
+        .OpenSettings => {
+            if !s.settings_open {
+                s.settings_open = true
+                s.restart_needed = false
+                s.save_failed = false
+                s.focus = control(.Format)
+                cmds.focus(s.focus)
+            }
+        }
+        .CloseSettings => s.settings_open = false,
+        .SkipBackdrop(backwards) => cmds.focus(control(if backwards { .Scale(.Large) } else { .Close })),
+        .Quit => cmds.quit(),
         .Opened(choice) => {
             if s.window_mode() == .Pinned && choice.mode == .Windowed { s.home = .Windowed }
             s.pinned_unavailable = s.pinned_unavailable || choice.pinned_unavailable
+            if s.settings_open { cmds.focus(s.focus) }
             if s.fullscreen { cmds.fullscreen() }
         }
     }
@@ -50,7 +114,10 @@ pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.S
     if s.save_requested {
         s.save_requested = false
         try { SettingsStore.save(s.settings)? } catch {
-            std.sys.IoError { .. } => std.sys.Stdio.eprintln("flipclock: não foi possível salvar as preferências; o arquivo anterior foi mantido")
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("flipclock: não foi possível salvar as preferências; o arquivo anterior foi mantido")
+                ui.dispatch_with(mut w, mut s, .SaveFailed, draw, on)
+            }
         }
     }
     let now = flipclock.domain.Reading.at(std.time.local(std.sys.Clock.wall())?, s.settings)

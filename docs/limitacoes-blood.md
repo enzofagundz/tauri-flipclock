@@ -45,6 +45,16 @@ O `pkg/ui` não alterna a tela cheia de uma superfície layer-shell. O relógio 
 
 O `pkg/ui` não informa se a janela está em tela cheia. No modo janela, se a tela cheia for encerrada ou iniciada por um atalho do compositor, o próximo Esc pode reentrar em tela cheia; F11 continua alternando.
 
+### F11 é consumido pelo `pkg/ui` no Linux
+
+O shell Linux do `pkg/ui` trata F11 (sem modificadores) sozinho e não entrega a tecla ao app. No modo janela ele alterna a tela cheia sem o app saber, então Esc não sai dela; use F11 de novo. No modo fixado a tecla não faz nada, porque a superfície layer-shell não tem tela cheia. Visto no código de `linux/shell_linux.c` (`key_down_sym_repeat`); ainda não conferido com a tecla real.
+
+Ctrl+Q segue o mesmo caminho e encerra o app, que é o comportamento desejado.
+
+### O painel de configurações aumenta a janela
+
+O `pkg/ui` no Wayland não redimensiona uma superfície layer-shell aberta, e o relógio é pequeno demais para o painel. Ao abrir o painel, ou ao mudar canto, escala, segundos ou data, a janela é fechada e aberta de novo no tamanho necessário. No modo janela, o compositor pode reposicioná-la.
+
 ## A verificar
 
 - Detectar a preferência por menos movimento.

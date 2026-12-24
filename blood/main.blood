@@ -2,7 +2,6 @@ namespace flipclock
 
 priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
 priv const CLOCK_POLL_MS: u64 = 200
-priv const PINNED: bool = true
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
@@ -32,9 +31,9 @@ priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
 }
 
 priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
-    let home: flipclock.domain.WindowMode = if PINNED { .Pinned } else { .Windowed }
     let settings = flipclock.app.SettingsStore.load()
-    let state = flipclock.app.State { settings, home }
+    let state = flipclock.app.State.start(settings)
+    state.pinned_unavailable = !settings.pinned && !layer_shell_available()
     loop {
         match run_window(mut state)? {
             .Reopen => {}
@@ -50,11 +49,10 @@ priv enum WindowEnd {
 }
 
 priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
-    let size = flipclock.domain.window_size(state.settings)
-    let w = size.width
-    let h = size.height
-    let mode = state.window_mode()
-    let (sh, choice) = open_surface(mode == .Pinned, w, h)
+    let wanted = state.window_spec()
+    let w = wanted.size.width
+    let h = wanted.size.height
+    let (sh, choice) = open_surface(wanted.mode == .Pinned, wanted.corner, w, h)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("flipclock: não foi possível abrir a janela")
         return .Exit(2)
@@ -66,11 +64,15 @@ priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.Windo
 
     let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
     ui.dispatch_with(mut scene, mut state, .Opened(choice), flipclock.app.draw, flipclock.app.on)
-    let opened = state.window_mode()
+    let opened = state.window_spec()
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let open = true
     while open {
         flipclock.app.turn(mut scene, mut state)?
+        if state.needs_reopen(opened) {
+            state.remember_focus(scene.focused())
+            return .Reopen
+        }
         let kind = scene.step_host_with(state, mut sh, flipclock.app.draw)
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
             let _ = sh.present(mut scene, kind, scene.wants_frame())
@@ -79,8 +81,8 @@ priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.Windo
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
             sh.poll_inputs_with(CLOCK_POLL_MS, mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
         }
-        if open && state.window_mode() != opened { return .Reopen }
     }
+    flipclock.app.turn(mut scene, mut state)?
     .Exit(0)
 }
 

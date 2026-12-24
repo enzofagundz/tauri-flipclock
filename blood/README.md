@@ -27,7 +27,7 @@ blood build flipclock.main --release -o flipclock
 ./flipclock
 ```
 
-O relógio abre fixado no canto superior direito. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` força o modo janela. F11 alterna a tela cheia e Esc sai dela; o relógio precisa estar com o foco do teclado (clique nele). O relógio fixado ainda não tem como ser fechado pela interface: encerre o processo.
+O relógio abre em modo janela. `Ctrl+,` abre as configurações e `Ctrl+Q` sai; o relógio precisa estar com o foco do teclado (clique nele). "Fixar na tela" vale na abertura seguinte e prende o relógio no canto escolhido. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` força o modo janela. Sobre o F11, veja as limitações.
 
 O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
 
@@ -56,7 +56,7 @@ O pacote instala o binário, a entrada de menu, os ícones, a fonte em `/usr/sha
 | `domain/` | `flipclock.domain`: funções puras, sem serviços |
 | `app/` | `flipclock.app`: estado, mensagens, `draw`, `on` e `turn` |
 | `main.blood` | fonte, serviços reais e o laço |
-| `surface.blood` | abre o relógio fixado (layer-shell) ou em janela |
+| `surface.blood` | abre o relógio fixado (layer-shell, no canto escolhido) ou em janela, e sonda o layer-shell |
 
 ## Laço
 
@@ -64,7 +64,7 @@ Todo comportamento segue a mesma estrutura:
 
 - `draw` e `on` são puros. `on` só altera o estado. Para pedir um efeito (gravar configurações, reabrir a janela, comandar um Player), ele registra o pedido no estado.
 - `app.turn` é o único ponto do app que usa serviços: lê o mundo externo (relógio, Players), envia as mensagens correspondentes e executa os pedidos registrados.
-- `main` abre a janela pedida por `State.window_mode` e a anuncia com `.Opened`. Quando o modo pedido muda (tela cheia a partir do fixado, e a volta), fecha a janela e abre outra, com um `Scene` novo e o mesmo `State`.
+- `main` abre a janela descrita por `State.window_spec` (modo, tamanho e canto) e a anuncia com `.Opened`. Quando `State.needs_reopen` pede outra (tela cheia a partir do fixado, canto, escala, segundos, data ou o painel de configurações), fecha a janela e abre outra, com um `Scene` novo, o mesmo `State` e o mesmo foco no painel.
 - Para cada janela, `main` repete `turn`, `step_host_with`, `present` e `poll_inputs_with`, com espera de até 200 ms.
 
 Os testes usam um `ui.Scene` com `FakeShell`, fornecem serviços fake, chamam `turn` e conferem o texto desenhado. Teclas e cliques entram por `w.input_with`, seguidos de `turn` quando houver efeito.

@@ -1,0 +1,104 @@
+namespace flipclock.app
+
+priv fn running(settings: flipclock.domain.Settings) -> (State, WindowSpec) {
+    let state = State.start(settings)
+    let open = state.window_spec()
+    (state, open)
+}
+
+priv fn change(mut state: State, move next: flipclock.domain.Settings) {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    ui.dispatch_with(mut w, mut state, .Change(next), draw, on)
+}
+
+test "the stored pinned preference and corner choose the window at startup" {
+    let (pinned, spec) = running(flipclock.domain.Settings { pinned: true, corner: .BottomLeft })
+    assert pinned.window_mode() == .Pinned
+    assert spec.mode == .Pinned
+    assert spec.corner == .BottomLeft
+
+    let (loose, other) = running(flipclock.domain.Settings {})
+    assert loose.window_mode() == .Windowed
+    assert other.mode == .Windowed
+}
+
+test "the pinned window is reopened for a new corner, scale, seconds or date and only then" {
+    let base = flipclock.domain.Settings { pinned: true }
+    for next in [
+        flipclock.domain.Settings { corner: .TopLeft, ..base },
+        flipclock.domain.Settings { scale: .Large, ..base },
+        flipclock.domain.Settings { show_seconds: true, ..base },
+        flipclock.domain.Settings { show_date: true, ..base },
+    ] {
+        let (state, open) = running(base)
+        assert !state.needs_reopen(open)
+        change(mut state, next)
+        assert state.needs_reopen(open)
+        assert state.window_spec().corner == next.corner
+        assert state.window_spec().size == flipclock.domain.window_size(next)
+    }
+
+    for next in [
+        flipclock.domain.Settings { format_24h: false, ..base },
+        flipclock.domain.Settings { show_now_playing: false, ..base },
+        flipclock.domain.Settings { pinned: false, ..base },
+    ] {
+        let (state, open) = running(base)
+        change(mut state, next)
+        assert !state.needs_reopen(open)
+    }
+}
+
+test "a windowed clock resizes for scale but ignores the corner" {
+    let (state, open) = running(flipclock.domain.Settings {})
+    change(mut state, flipclock.domain.Settings { corner: .TopLeft })
+    assert !state.needs_reopen(open)
+    change(mut state, flipclock.domain.Settings { corner: .TopLeft, scale: .Small })
+    assert state.needs_reopen(open)
+}
+
+test "the window grows to hold the settings panel and shrinks back" {
+    let (state, clock) = running(flipclock.domain.Settings {})
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+
+    ui.dispatch_with(mut w, mut state, .OpenSettings, draw, on)
+    assert state.needs_reopen(clock)
+    let panel = state.window_spec()
+    assert panel.size.width == std.num.max(clock.size.width, PANEL_SIZE.width)
+    assert panel.size.height == std.num.max(clock.size.height, PANEL_SIZE.height)
+
+    ui.dispatch_with(mut w, mut state, .CloseSettings, draw, on)
+    assert state.needs_reopen(panel)
+    assert state.window_spec() == clock
+}
+
+test "changing preferences in fullscreen keeps the window until fullscreen ends" {
+    let (state, open) = running(flipclock.domain.Settings {})
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+
+    ui.dispatch_with(mut w, mut state, .ToggleFullscreen, draw, on)
+    change(mut state, flipclock.domain.Settings { show_seconds: true })
+    assert !state.needs_reopen(open)
+
+    ui.dispatch_with(mut w, mut state, .LeaveFullscreen, draw, on)
+    assert state.needs_reopen(open)
+}
+
+test "a window reopened with the panel up keeps the keyboard focus" {
+    let state = State.start(flipclock.domain.Settings {})
+    let before = ui.Scene.open<Msg>(64, 464.0, 440.0)
+    let sh = ui.FakeShell {}
+    ui.dispatch_with(mut before, mut state, .OpenSettings, draw, on)
+    let _ = before.step_with(state, mut sh, ui.OutlineText {}, draw)
+    before.input_with(mut state, .Key { key: .Tab, mods: ui.Mods {} }, draw, on)
+    let _ = before.step_with(state, mut sh, ui.OutlineText {}, draw)
+    state.remember_focus(before.focused())
+
+    let after = ui.Scene.open<Msg>(64, 888.0, 470.0)
+    ui.dispatch_with(mut after, mut state, .Opened(flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: false }), draw, on)
+    let _ = after.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let _ = after.step_with(state, mut sh, ui.OutlineText {}, draw)
+
+    assert after.focused() == control(.Seconds)
+    assert after.focus_visible()
+}
