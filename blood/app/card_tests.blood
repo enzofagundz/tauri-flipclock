@@ -140,3 +140,23 @@ test "a D-Bus failure is logged once and the clock keeps running" {
         assert screen_text(mut w, state) == "00:00"
     }
 }
+
+test "the card does not move the clock off center" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+        let alone = rect(w, menu_button())
+
+        tell(reports, song())
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+
+        assert rect(w, menu_button()) == alone
+    }
+}

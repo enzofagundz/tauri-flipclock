@@ -1,0 +1,17 @@
+namespace flipclock.domain
+
+test "a window the size of its display is fullscreen" {
+    assert covers_display(1920.0, 1080.0, 1920.0, 1080.0)
+    assert covers_display(2559.0, 1441.0, 2560.0, 1440.0)
+}
+
+test "tiled, maximized and pinned windows do not cover the display" {
+    assert !covers_display(1920.0, 1011.0, 1920.0, 1080.0)
+    assert !covers_display(1904.0, 1080.0, 1920.0, 1080.0)
+    assert !covers_display(464.0, 168.0, 1920.0, 1080.0)
+    assert !covers_display(0.0, 0.0, 0.0, 0.0)
+}
+
+test "a display size under fractional scaling never matches a merely large window" {
+    assert !covers_display(1536.0, 810.0, 960.0, 540.0)
+}
