@@ -1,107 +1,110 @@
 # Flipclock
 
-A small desktop flip clock for Linux. Each time digit sits on a card and changes with a falling-leaf animation. It can be pinned to a screen corner as a layer-shell overlay on Wayland and installs as an RPM on Fedora.
+Relógio flip para a área de trabalho no Linux. Cada dígito fica num cartão e vira como uma folha caindo. Pode ficar fixado num canto da tela (layer-shell, Wayland), mostra em tela cheia o que o navegador está tocando e é instalado por RPM no Fedora.
 
-Visible text is Brazilian Portuguese. The clock uses local time and bundles its font. The only network access is a remote cover URL supplied by a browser, loaded by the webview; the app itself fetches nothing.
+A versão atual desta branch é a escrita em Blood, em `blood/`. Ela ainda não foi aceita como substituta: o código em Rust, Tauri e TypeScript continua no repositório, sem alterações.
 
-## Requirements
+- [O que ficou de fora](docs/limitacoes-blood.md)
+- [Checklist manual](docs/manual-checklist.md)
+- [Situação do aceite](docs/aceite-blood.md)
 
-- Fedora 44, x86_64, Wayland.
-- COSMIC 1.10 for pinned mode. Pinned mode needs a compositor that advertises `zwlr_layer_shell_v1`; without it the app runs in Windowed mode.
-- Rust 1.99 or newer and Node.js 22 for development.
-- System packages:
+## Requisitos
 
-```sh
-sudo dnf install gtk3-devel webkit2gtk4.1-devel librsvg2-devel gtk-layer-shell-devel dbus-devel rpm-build patchelf
-```
-
-## Development
+- Fedora 44, x86_64 com x86-64-v3, Wayland e um driver Vulkan.
+- Para o modo fixado, um compositor com `zwlr_layer_shell_v1` (testado no COSMIC). Sem ele, o app abre em janela.
+- Para desenvolver: Blood 0.0.22 em `~/.blood` e os pacotes abaixo.
 
 ```sh
-npm install
-npm run tauri dev
+sudo dnf install clang wayland-devel libxcb-devel libxkbcommon-devel freetype-devel \
+  harfbuzz-devel fontconfig-devel dbus-devel rpm-build patchelf desktop-file-utils
 ```
 
-The first launch opens a frameless window with the clock. `FLIPCLOCK_DISABLE_LAYER_SHELL=1` forces Windowed mode and is the way to verify the fallback path:
+## Desenvolvimento
+
+Na primeira vez, instale o `wgpu-native` em `~/.local`:
 
 ```sh
-FLIPCLOCK_DISABLE_LAYER_SHELL=1 npm run tauri dev
+./blood/tools/install-wgpu.sh
 ```
 
-## Tests
-
-Frontend (Vitest + jsdom):
+Depois, dentro de `blood/`:
 
 ```sh
-npm test
+export PATH="$HOME/.blood/bin:$PATH"
+export BLOOD_CC="$HOME/.local/wgpu-native/bin/wgpu-cc"
+blood build flipclock.main --release -o flipclock
+./flipclock
 ```
 
-Rust domain crate (formatting, ticks, settings, geometry):
+`FLIPCLOCK_DISABLE_LAYER_SHELL=1 ./flipclock` força o modo janela. A organização do código está em [`blood/README.md`](blood/README.md).
+
+## Testes
+
+Com as mesmas variáveis, dentro de `blood/`:
 
 ```sh
-cargo test --manifest-path crates/flipclock-core/Cargo.toml
+blood test
+blood check
+blood lint *.blood app/*.blood domain/*.blood
 ```
 
-Tauri shell (IPC commands, state):
+O `blood test` passa mesmo que o `main` não compile, então rode também o `check`. O `blood lint` sem argumentos inclui avisos das dependências.
+
+## Build e instalação
 
 ```sh
-cargo test --manifest-path src-tauri/Cargo.toml
+./blood/tools/build-rpm.sh
+sudo dnf install ./blood/dist/flipclock-0.3.0-1.fc*.x86_64.rpm
 ```
 
-Formatting and lints:
-
-```sh
-cargo fmt --check --manifest-path src-tauri/Cargo.toml
-cargo clippy --all-targets --manifest-path src-tauri/Cargo.toml
-```
-
-## Build
-
-```sh
-npm run tauri build
-```
-
-The RPM is written to `src-tauri/target/release/bundle/rpm/Flipclock-0.2.0-1.x86_64.rpm`, along with the release binary at `src-tauri/target/release/flipclock`. No AppImage, deb, or Flatpak is produced.
-
-## Install and remove
-
-```sh
-sudo dnf install ./src-tauri/target/release/bundle/rpm/Flipclock-0.2.0-1.x86_64.rpm
-```
-
-This installs `/usr/bin/flipclock`, a desktop entry, the app icon, and the Roboto Condensed OFL license. Launch **Flipclock** from the application menu or run `flipclock`.
-
-Settings live in `~/.config/io.github.enzofagundz.flipclock/settings.json` and survive removal:
+O pacote instala o binário, a entrada de menu, os ícones, a fonte e as licenças. Ele substitui o RPM 0.2.0 da versão em Rust. Para remover:
 
 ```sh
 sudo dnf remove flipclock
 ```
 
-## Pinned mode
+As preferências ficam em `~/.config/flipclock/preferencias.json` e sobrevivem à remoção. As da versão em Rust não são importadas nem alteradas.
 
-Pinned mode turns the window into a layer-shell overlay on the overlay layer, anchored to the chosen corner with a 24 px margin. It stays above normal windows and does not reserve screen space. Switching between Windowed and Pinned mode requires a restart; the settings panel reports it.
+## Controles
 
-If layer-shell is unavailable, or the app cannot initialize it, Flipclock opens in Windowed mode, tries always-on-top, and shows a notice in the settings panel. Pinned mode is Wayland-only; Windowed mode on X11 is not supported.
+- Botão no canto superior esquerdo, que aparece com o ponteiro sobre o relógio (ou com Tab): menu com Configurações, Fixar ou Soltar, Tela cheia e Sair.
+- `Ctrl+,` abre as configurações.
+- `F11` alterna a tela cheia. No modo fixado, use o menu.
+- `Esc` fecha o menu ou as configurações, ou sai da tela cheia.
+- `Ctrl+Q` sai.
+- `Tab` e `Shift+Tab` percorrem os controles.
 
-## Now playing
+Os atalhos exigem que o relógio esteja com o foco do teclado (clique nele). O clique direito não abre menu.
 
-While the clock is fullscreen and **Mostrar o que está tocando** is on, a card under the date shows the media playing in an allowlisted browser: Firefox, Zen, Chromium, Chrome or Brave. It carries the browser label, title, artist • album, cover art, a progress bar with elapsed and total time where the browser reports them, and play/pause, previous and next where the browser supports them.
+As configurações cobrem 12 ou 24 horas, segundos, data, Now Playing, fixar, canto e tamanho. Tudo vale na hora, menos fixar e soltar, que valem na próxima abertura.
 
-Firefox and Zen report neither a duration nor an advancing position, so their card has no progress row. Non-browser players such as Spotify, Rhythmbox and mpv never show a card, even when they are the only player running. With several browsers open, the one playing wins; when none is playing, the most recently active one stays on screen.
+## Now Playing
 
-The card appears only in fullscreen. Turn it off with **Mostrar o que está tocando** in the settings panel (`Ctrl+,`): this closes the app's D-Bus connection and stops position polling, and turning it back on restarts both without relaunching. The toggle defaults to on and persists across restarts.
+Em tela cheia, um card sob a data mostra o que um navegador permitido está tocando (Firefox, Zen, Chromium, Chrome ou Brave): rótulo, título, artista • álbum, capa, progresso e controles, conforme o navegador informar. Firefox e Zen não informam progresso. Outros players, como Spotify ou mpv, são ignorados.
 
-A local cover supplied by the browser is read by the backend and served to the webview; a remote `http(s)` cover is loaded directly by the webview. No other network access is made.
+Uma capa remota é baixada pelo próprio app, com o cliente HTTP e o TLS do Blood, que ainda são pre-alpha e não auditados. É o único acesso à rede. Desligar **Mostrar o que está tocando** encerra a leitura do D-Bus.
 
-## Controls
+## Licença da fonte
 
-- Right-click: context menu with settings, pin/unpin, fullscreen, and quit.
-- `Ctrl+,`: open the settings panel.
-- `Esc`: close the settings panel, or leave fullscreen.
-- `Ctrl+Q`: quit.
+A Roboto Condensed é distribuída sob a SIL Open Font License, em [`blood/assets/OFL.txt`](blood/assets/OFL.txt).
 
-The settings panel changes 12/24-hour time, seconds, the date, now playing, the anchor corner, and the scale preset live. Only pin/unpin needs a restart.
+## Versão em Rust
 
-## Font license
+Continua disponível até o aceite. Precisa de Rust 1.99 ou mais novo, Node.js 22 e:
 
-Roboto Condensed is bundled under the SIL Open Font License. The license text is in [`src/assets/fonts/OFL.txt`](src/assets/fonts/OFL.txt) and ships with the RPM as `/usr/lib/Flipclock/licenses/Roboto-Condensed-OFL.txt`.
+```sh
+sudo dnf install gtk3-devel webkit2gtk4.1-devel librsvg2-devel gtk-layer-shell-devel dbus-devel rpm-build patchelf
+```
+
+```sh
+npm install
+npm run tauri dev
+npm test
+cargo test --manifest-path crates/flipclock-core/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo fmt --check --manifest-path src-tauri/Cargo.toml
+cargo clippy --all-targets --manifest-path src-tauri/Cargo.toml
+npm run tauri build
+```
+
+O RPM sai em `src-tauri/target/release/bundle/rpm/Flipclock-0.2.0-1.x86_64.rpm`. As configurações dela ficam em `~/.config/io.github.enzofagundz.flipclock/settings.json`. Nela o menu abre com o clique direito.

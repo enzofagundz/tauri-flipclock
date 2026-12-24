@@ -1,6 +1,6 @@
 # Flipclock em Blood
 
-Reescrita do Flipclock em Blood 0.0.22 com `pkg/ui`. A versão em Rust continua na raiz do repositório. Limitações em [`docs/limitacoes-blood.md`](../docs/limitacoes-blood.md).
+Reescrita do Flipclock em Blood 0.0.22 com `pkg/ui`. A versão em Rust continua na raiz do repositório. Limitações em [`docs/limitacoes-blood.md`](../docs/limitacoes-blood.md); conferência na tela em [`docs/manual-checklist.md`](../docs/manual-checklist.md).
 
 ## Preparação
 

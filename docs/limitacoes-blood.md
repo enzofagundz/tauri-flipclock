@@ -1,6 +1,8 @@
 # Limitações da versão em Blood
 
-Verificado com Blood 0.0.22 em Fedora, COSMIC sobre Wayland.
+Verificado com Blood 0.0.22 em Fedora, COSMIC sobre Wayland. Todos os itens abaixo valem para essa versão; ao trocar de versão do Blood ou do `pkg/ui`, confira de novo.
+
+A situação de cada história da spec está em [`aceite-blood.md`](aceite-blood.md), e o que só dá para conferir na tela, em [`manual-checklist.md`](manual-checklist.md).
 
 ## Confirmadas
 
@@ -45,7 +47,7 @@ O `pkg/ui` não alterna a tela cheia de uma superfície layer-shell. O relógio 
 
 O `pkg/ui` não informa se a janela está em tela cheia. O app compara o tamanho da janela com o do monitor e, quando isso muda, atualiza o rótulo do menu e o Esc. É assim que ele acompanha o F11 e os atalhos do compositor. No COSMIC, em um monitor de 1920x1080 com escala 1, a detecção funcionou na entrada e na saída.
 
-Com escala fracionária (125%, 150%) o `pkg/ui` informa um tamanho de monitor menor que o real e a comparação nunca confere. Monitor girado também não confere. Nesses casos, depois de um F11 no modo janela, o app continua achando que o estado anterior vale: o menu mostra o rótulo antigo, Esc não sai da tela cheia e use F11 de novo.
+Com escala fracionária (125%, 150%) o `pkg/ui` informa um tamanho de monitor menor que o real e a comparação nunca confere. Monitor girado também não confere. Nesses casos, depois de um F11 no modo janela, o app continua achando que o estado anterior vale: o menu mostra o rótulo antigo, o card do Now Playing não aparece e Esc não sai da tela cheia. Para sair, use F11 de novo. A tela cheia pedida pelo menu não passa por essa comparação.
 
 ### F11 é consumido pelo `pkg/ui` no Linux
 
@@ -95,6 +97,39 @@ A recusa de certificado vencido, ainda não válido, com nome errado, de autorid
 
 Os downloads são feitos um de cada vez. Se uma capa travar, a da faixa seguinte pode esperar até 10 s.
 
-## A verificar
+### Não há suporte a leitor de tela
 
-- Região de entrada do layer-shell.
+A versão em Rust, por ser um webview, expõe nomes e estados a leitores de tela. O `pkg/ui` tem um adaptador AT-SPI no Linux, mas ele está desligado no próprio pacote (`linux/a11y_linux.c`: a capacidade fica fechada até o registro no barramento estar completo).
+
+### O modo janela não pede para ficar acima e pode ser redimensionado
+
+A versão em Rust pede "sempre no topo" no modo janela, que o COSMIC no Wayland ignora, e impede o redimensionamento. O `pkg/ui` não oferece o primeiro e abre a janela comum como redimensionável. O relógio continua centralizado, mas não muda de tamanho junto com a janela. Para ficar acima das outras janelas, use o modo fixado.
+
+### Diferenças visuais em relação à versão em Rust
+
+- O fundo é de uma cor só, sem o brilho radial no topo.
+- O separador é o caractere ":" da fonte, e não dois pontos desenhados.
+- A data usa o peso Bold em vez de Regular, porque só há um arquivo de fonte. A data e o AM/PM não têm espaçamento entre letras.
+- O painel de configurações não tem as linhas separadoras nem os títulos em maiúsculas. Caixas e botões de opção são desenhados pelo app, porque o `checkbox` do `pkg/ui` usa um símbolo que não existe no Linux.
+- A barra de progresso salta a cada atualização, sem a transição de 250 ms.
+- O menu abre pelo botão que aparece no hover, sempre no canto superior esquerdo do relógio. O clique direito não chega ao app.
+
+### Falhas de capa podem ser registradas mais de uma vez
+
+Cada falha é escrita no `stderr` uma vez enquanto a faixa é a mostrada. Se o card alternar para outro Player e voltar, a capa é pedida de novo e uma nova falha é registrada de novo.
+
+### Comportamentos observados e não investigados
+
+- No modo janela em mosaico (tiling), o tamanho que o COSMIC devolve ao sair da tela cheia diminuiu 24 pt a cada ciclo (912, 864, 840, 816).
+- Pela leitura do C do `pkg/ui`, se o compositor fechar a superfície fixada (por exemplo, ao desconectar o monitor), o app encerra. Não foi testado.
+
+## Não verificadas
+
+Estes pontos estão implementados, mas não foram conferidos na tela ou com o aparelho real. Todos têm item no checklist.
+
+- F11, Esc, Ctrl+, e Ctrl+Q com teclas reais.
+- Cliques ao lado do relógio fixado chegando à janela de baixo. A superfície tem exatamente o tamanho do relógio, então é o esperado.
+- O relógio fixado não reservar espaço. O app usa a zona exclusiva padrão (0) do `pkg/ui`.
+- O caminho sem layer-shell de verdade. No COSMIC só dá para simular com `FLIPCLOCK_DISABLE_LAYER_SHELL=1`.
+- A recusa de certificados não foi refeita contra um servidor público.
+- Instalação, atualização e remoção do RPM.
