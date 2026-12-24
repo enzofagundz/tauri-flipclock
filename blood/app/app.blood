@@ -12,6 +12,7 @@ pub enum Msg {
     SaveFailed,
     Heard(flipclock.domain.PlayersReport),
     Silenced,
+    Press(str, flipclock.domain.Transport),
     ToggleFullscreen,
     LeaveFullscreen,
     OpenSettings,
@@ -49,6 +50,7 @@ pub struct State {
     pub players: flipclock.domain.NowPlayingState = flipclock.domain.NowPlayingState.new()
     pub failures: Vec<str> = []
     pub following: bool = false
+    pub presses: Vec<(str, flipclock.domain.Transport)> = []
 }
 
 @derive(Copy, Eq)
@@ -153,7 +155,9 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Silenced => {
             s.players = flipclock.domain.NowPlayingState.new()
             s.failures = []
+            s.presses = []
         }
+        .Press(player, transport) => s.presses.push((move player, transport))
         .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
         .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
         .OpenSettings => open_settings(mut s, mut cmds),

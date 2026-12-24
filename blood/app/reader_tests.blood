@@ -30,6 +30,11 @@ priv layer SessionBus.Fake(calls: view std.sync.Channel<str>, wake: Wake, up: bo
     fn wait(bus: u64, millis: u64) -> Wake {
         wake
     }
+
+    fn call(bus: u64, name: str, member: str) -> bool {
+        let _ = calls.try_send("$name $member")
+        member != "Previous"
+    }
 }
 
 priv fn made(calls: std.sync.Channel<str>) -> Vec<str> {
@@ -71,7 +76,7 @@ test "a reader reads only browser players and lets the bus go when turned off" {
     }
 }
 
-test "a quiet bus is scanned again only every two seconds" {
+test "a quiet bus is scanned again every second, for the position" {
     let calls = std.sync.Channel<str>.new(0)
     defer std.sync.Channel.release(move calls)
     provide { SessionBus.Fake(calls, .Quiet, true) } {
@@ -79,7 +84,7 @@ test "a quiet bus is scanned again only every two seconds" {
         reader.listen(true)
         let _ = reader.step()
 
-        for _i in 0..7 { assert reader.step() is .None }
+        for _i in 0..3 { assert reader.step() is .None }
         assert reader.step() is .Some(_)
     }
 }
@@ -124,5 +129,88 @@ test "an unreachable bus is reported and retried only after two seconds" {
         for _i in 0..20 { assert reader.step() is .None }
         assert reader.step() is .Some(_)
         assert made(calls) == ["open", "open"]
+    }
+}
+
+test "a command reaches only a browser, and only while the reader is on" {
+    let calls = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move calls)
+    provide { SessionBus.Fake(calls, .Quiet, true) } {
+        let reader = Reader {}
+        reader.press(ZEN, .Next)
+        assert made(calls).is_empty()
+
+        reader.listen(true)
+        let _ = reader.step()
+        let _ = made(calls)
+
+        reader.press(SPOTIFY, .Next)
+        reader.press("org.freedesktop.DBus", .Next)
+        assert made(calls).is_empty()
+
+        reader.press(ZEN, .PlayPause)
+        reader.press(ZEN, .Next)
+        assert made(calls) == ["$ZEN PlayPause", "$ZEN Next"]
+
+        reader.listen(false)
+        let _ = reader.step()
+        let _ = made(calls)
+        reader.press(ZEN, .Next)
+        assert made(calls).is_empty()
+    }
+}
+
+test "a refused command is reported at the next step and kept as one failure" {
+    let calls = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move calls)
+    provide { SessionBus.Fake(calls, .Quiet, true) } {
+        let reader = Reader {}
+        reader.listen(true)
+        let _ = reader.step()
+
+        reader.press(ZEN, .Previous)
+        reader.press(ZEN, .Previous)
+
+        let expected = ["o player $ZEN recusou o comando Previous"]
+        for _i in 0..2 {
+            let report = reader.step()
+            for _j in 0..4 {
+                if report is .Some(_) { break }
+                report = reader.step()
+            }
+            assert report is .Some(read) && read.failures == expected
+        }
+    }
+}
+
+priv layer SessionBus.Closing(listed: view std.sync.Channel<str>): SessionBus {
+    fn open() -> u64 { 7 }
+
+    fn close(bus: u64) {}
+
+    fn names(bus: u64) -> Option<Vec<str>> {
+        if listed.try_recv() is .Ok(name) { .Some([name]) } else { .Some([]) }
+    }
+
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> { .Some([]) }
+
+    fn wait(bus: u64, millis: u64) -> Wake { .Signal }
+
+    fn call(bus: u64, name: str, member: str) -> bool { false }
+}
+
+test "a command refused by a browser that closed is still reported" {
+    let listed = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move listed)
+    let _ = listed.try_send(ZEN.clone())
+    provide { SessionBus.Closing(listed) } {
+        let reader = Reader {}
+        reader.listen(true)
+        let _ = reader.step()
+
+        reader.press(ZEN, .Next)
+
+        assert reader.step() is .Some(read) && read.failures == ["o player $ZEN recusou o comando Next"]
+        assert reader.step() is .Some(later) && later.failures.is_empty()
     }
 }

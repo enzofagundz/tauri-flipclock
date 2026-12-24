@@ -1,0 +1,173 @@
+namespace flipclock.app
+
+priv const PLAYING: str = "Faixa anteriorPausarPróxima faixa"
+priv const PAUSED: str = "Faixa anteriorReproduzirPróxima faixa"
+
+priv fn card_id() -> ui.Id { ui.key("root").child("face").child("below").child("now-playing") }
+
+priv fn progress_bar() -> ui.Id { card_id().child("progress").child("bar") }
+
+priv fn progress_fill() -> ui.Id { progress_bar().child("fill") }
+
+priv fn transport_button(transport: flipclock.domain.Transport) -> ui.Id {
+    card_id().child("controls").child(transport_key(transport)).child("action")
+}
+
+priv fn icon(transport: flipclock.domain.Transport, name: str) -> ui.Id {
+    card_id().child("controls").child(transport_key(transport)).child("icon").child(name)
+}
+
+priv fn playback(position_ms: Option<u64>, status: flipclock.domain.PlaybackStatus, can: flipclock.domain.Capabilities) -> flipclock.domain.PlayersReport {
+    let heard = flipclock.domain.PlayerSnapshot {
+        bus_name: FIREFOX
+        identity: "Mozilla Firefox"
+        status
+        track: flipclock.domain.Track { title: "Song" }
+        position_ms
+        duration_ms: .Some(120_000)
+        can
+    }
+    flipclock.domain.PlayersReport { present: .Some([FIREFOX]), players: [move heard] }
+}
+
+priv fn every() -> flipclock.domain.Capabilities {
+    flipclock.domain.Capabilities { toggle: true, previous: true, next: true }
+}
+
+priv fn width_of(w: ui.Scene<Msg>, id: ui.Id) -> f32 {
+    if w.rect_of(id) is .Some(rect) { rect.w } else { -1.0 }
+}
+
+priv fn drawn(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    w.rect_of(id) is .Some(_)
+}
+
+priv fn tap(mut w: ui.Scene<Msg>, mut state: State, code: ui.KeyIn) {
+    let _ = screen_text(mut w, state)
+    w.input_with(mut state, .Key { key: code, mods: ui.Mods {} }, draw, on)
+    let _ = screen_text(mut w, state)
+}
+
+priv fn pressed(orders: std.sync.Channel<ReaderOrder>) -> str {
+    let sent: Vec<str> = []
+    while orders.try_recv() is .Ok(order) {
+        if order is .Press(player, transport) { sent.push("${transport.member()} $player") }
+    }
+    std.text.join(sent, ", ")
+}
+
+test "the bar and the times advance while playing and freeze when paused" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        tell(reports, playback(.Some(29_000), .Playing, every()))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSong$PLAYING"
+        assert !drawn(w, progress_fill())
+
+        tell(reports, playback(.Some(30_000), .Playing, every()))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSong0:302:00$PLAYING"
+        let quarter = width_of(w, progress_fill())
+        assert quarter > 0.0 && quarter * 4.0 == width_of(w, progress_bar())
+
+        tell(reports, playback(.Some(60_000), .Playing, every()))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSong1:002:00$PLAYING"
+        assert width_of(w, progress_fill()) == quarter * 2.0
+
+        tell(reports, playback(.Some(60_000), .Paused, every()))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSong1:002:00$PAUSED"
+        assert width_of(w, progress_fill()) == quarter * 2.0
+    }
+}
+
+test "a Player without position has a card without the progress line" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        for _i in 0..2 {
+            tell(reports, playback(.None, .Playing, every()))
+            turn(mut w, mut state)?
+        }
+
+        assert screen_text(mut w, state) == "00:00FIREFOXSong$PLAYING"
+        assert !drawn(w, progress_bar())
+    }
+}
+
+test "only the allowed controls appear and the icon follows the informed status" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        tell(reports, playback(.None, .Playing, flipclock.domain.Capabilities {}))
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+        assert !drawn(w, transport_button(.Previous)) && !drawn(w, transport_button(.PlayPause)) && !drawn(w, transport_button(.Next))
+
+        tell(reports, playback(.None, .Paused, flipclock.domain.Capabilities { toggle: true, next: true }))
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+        assert !drawn(w, transport_button(.Previous)) && drawn(w, transport_button(.PlayPause)) && drawn(w, transport_button(.Next))
+        assert drawn(w, icon(.PlayPause, "play")) && !drawn(w, icon(.PlayPause, "pause"))
+
+        tell(reports, playback(.None, .Playing, every()))
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+        assert drawn(w, transport_button(.Previous))
+        assert drawn(w, icon(.PlayPause, "pause")) && !drawn(w, icon(.PlayPause, "play"))
+    }
+}
+
+test "the controls are reached with Tab and pressed by keyboard or pointer" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders) } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        tell(reports, playback(.None, .Playing, every()))
+        turn(mut w, mut state)?
+        tap(mut w, mut state, .Tab)
+        assert w.focused() == menu_button()
+
+        let transports: [flipclock.domain.Transport; 3] = [.Previous, .PlayPause, .Next]
+        for transport in transports {
+            tap(mut w, mut state, .Tab)
+            assert w.focused() == transport_button(transport) && w.focus_visible()
+            tap(mut w, mut state, .Enter)
+            turn(mut w, mut state)?
+            assert pressed(orders) == "${transport.member()} $FIREFOX"
+        }
+
+        let _ = screen_text(mut w, state)
+        let .Some(next) = w.rect_of(transport_button(.Next)) else { assert false
+            return }
+        w.input_with(mut state, .Down { x: next.x + next.w / 2.0, y: next.y + next.h / 2.0 }, draw, on)
+        let _ = screen_text(mut w, state)
+        w.input_with(mut state, .Up { x: next.x + next.w / 2.0, y: next.y + next.h / 2.0 }, draw, on)
+        turn(mut w, mut state)?
+        assert pressed(orders) == "Next $FIREFOX"
+    }
+}

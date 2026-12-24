@@ -131,7 +131,7 @@ test "MPRIS properties are read into a snapshot" {
 
     let heard = player_snapshot(FIREFOX, properties.view_of(), root.view_of())
 
-    assert heard == PlayerSnapshot { bus_name: FIREFOX, identity: "Mozilla firefox", status: .Playing, track: Track { title: "Song", artist: "A, B", album: "Album" } }
+    assert heard == PlayerSnapshot { bus_name: FIREFOX, identity: "Mozilla firefox", status: .Playing, track: Track { title: "Song", artist: "A, B", album: "Album" }, position_ms: .Some(0) }
 }
 
 test "missing or unreadable properties leave an empty stopped player" {

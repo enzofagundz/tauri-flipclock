@@ -1,0 +1,101 @@
+namespace flipclock.domain
+
+priv const ZEN: str = "org.mpris.MediaPlayer2.zen.instance_1"
+
+priv fn at(position_ms: Option<u64>, duration_ms: Option<u64>, status: PlaybackStatus, title: str) -> PlayersReport {
+    let heard = PlayerSnapshot { bus_name: ZEN, status, track: Track { title: title.clone() }, position_ms, duration_ms }
+    PlayersReport { players: [move heard] }
+}
+
+priv fn line(state: NowPlayingState) -> str {
+    let .Some(now) = state.current() else { return "gone" }
+    let .Some(progress) = now.progress else { return "none" }
+    "${format_timestamp(progress.elapsed_ms)}/${format_timestamp(progress.duration_ms)}"
+}
+
+test "progress appears once the position is seen advancing and freezes when paused" {
+    let state = NowPlayingState {}
+    state.hear(at(.Some(30_000), .Some(120_000), .Playing, "Song"))
+    assert line(state) == "none"
+
+    state.hear(at(.Some(31_000), .Some(120_000), .Playing, "Song"))
+    assert line(state) == "0:31/2:00"
+
+    state.hear(at(.Some(31_000), .Some(120_000), .Paused, "Song"))
+    assert line(state) == "0:31/2:00"
+}
+
+test "without position or duration there is no progress" {
+    let none: Option<u64> = .None
+    let cases: Vec<(Option<u64>, Option<u64>, Option<u64>)> = [
+        (none, none, .Some(120_000)),
+        (.Some(1_000), .Some(2_000), none),
+        (.Some(1_000), .Some(2_000), .Some(0)),
+        (.Some(0), .Some(0), .Some(120_000)),
+    ]
+    for i in 0..cases.len() {
+        let state = NowPlayingState {}
+        state.hear(at(cases[i].0, cases[i].2, .Playing, "Song"))
+        state.hear(at(cases[i].1, cases[i].2, .Playing, "Song"))
+        assert "$i ${line(state)}" == "$i none"
+    }
+}
+
+test "a new track has to show its own position advancing" {
+    let state = NowPlayingState {}
+    state.hear(at(.Some(1_000), .Some(120_000), .Playing, "First"))
+    state.hear(at(.Some(2_000), .Some(120_000), .Playing, "First"))
+
+    state.hear(at(.Some(90_000), .Some(100_000), .Playing, "Second"))
+    assert line(state) == "none"
+
+    state.hear(at(.Some(91_000), .Some(100_000), .Playing, "Second"))
+    assert line(state) == "1:31/1:40"
+}
+
+test "the elapsed time never passes the duration" {
+    let state = NowPlayingState {}
+    state.hear(at(.Some(1_000), .Some(120_000), .Playing, "Song"))
+    state.hear(at(.Some(240_000), .Some(120_000), .Playing, "Song"))
+
+    assert line(state) == "2:00/2:00"
+}
+
+test "a moving position alone does not make a player the most recent one" {
+    let other = "org.mpris.MediaPlayer2.firefox.instance_2"
+    let state = NowPlayingState {}
+    state.hear(at(.Some(1_000), .Some(120_000), .Playing, "Zen"))
+    state.hear(PlayersReport { players: [PlayerSnapshot { bus_name: other, status: .Playing, track: Track { title: "Fox" } }] })
+
+    state.hear(at(.Some(2_000), .Some(120_000), .Playing, "Zen"))
+
+    assert state.current() is .Some(now) && now.title == "Fox"
+}
+
+test "times are M:SS below an hour and H:MM:SS from an hour on" {
+    assert format_timestamp(0) == "0:00"
+    assert format_timestamp(5_999) == "0:05"
+    assert format_timestamp(599_000) == "9:59"
+    assert format_timestamp(3_599_000) == "59:59"
+    assert format_timestamp(3_600_000) == "1:00:00"
+    assert format_timestamp(36_061_000) == "10:01:01"
+}
+
+test "position and length come from microseconds and controls from the Player" {
+    let heard = player_snapshot(ZEN, wired(["PlaybackStatus", "Playing", "Position", "31000000", "mpris:length", "120500000", "CanPause", "1", "CanPlay", "0", "CanGoNext", "1"]).view_of(), [])
+    assert heard.position_ms == .Some(31_000) && heard.duration_ms == .Some(120_500)
+    assert heard.can == Capabilities { toggle: true, previous: false, next: true }
+
+    let hostile = player_snapshot(ZEN, wired(["Position", "-5", "mpris:length", "soon"]).view_of(), [])
+    assert hostile.position_ms is .None && hostile.duration_ms is .None
+    assert hostile.can == Capabilities {}
+}
+
+priv fn wired(fields: [str]) -> Vec<u8> {
+    let wire = std.bytes.Bytes.new()
+    for field in fields {
+        wire.push_str(field)
+        wire.push_byte(0)
+    }
+    std.bytes.Bytes.into_vec(move wire)
+}
