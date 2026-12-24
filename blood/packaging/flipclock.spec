@@ -16,6 +16,7 @@ Requires:       libvulkan.so.1()(64bit)
 Requires:       libEGL.so.1()(64bit)
 Requires:       libwayland-egl.so.1()(64bit)
 Requires:       tzdata
+Recommends:     /usr/bin/busctl
 Recommends:     mesa-vulkan-drivers
 
 %description

@@ -1,0 +1,232 @@
+namespace flipclock.app
+
+priv fn at(hour: i64, minute: i64, second: i64) needs { std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.seconds(hour * 3600 + minute * 60 + second))
+}
+
+priv fn after(mut w: ui.Scene<Msg>, mut state: State, d: std.time.Duration) needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+    std.sys.Clock.Test.advance(d)
+    turn(mut w, mut state)?
+}
+
+priv fn started(mut state: State) -> ui.Scene<Msg> needs { std.sys.Clock, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    turn(mut w, mut state)?
+    w
+}
+
+priv fn flipping(s: State) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for position in 0..4 { out.push(s.flip_at(position).is_some()) }
+    out
+}
+
+test "the first reading shows without flips" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 59, 59)
+        let state = State {}
+        let _ = started(mut state)?
+        assert flipping(state) == [false, false, false, false]
+    }
+}
+
+test "only the digits that change flip on the minute rollover" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 59)
+        let state = State {}
+        let w = started(mut state)?
+
+        after(mut w, mut state, std.time.seconds(1))?
+
+        assert flipping(state) == [false, false, false, true]
+    }
+}
+
+test "a minute of ordinary ticks still flips the minute, not snaps it" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 0)
+        let state = State {}
+        let w = started(mut state)?
+
+        for _i in 0..60 { after(mut w, mut state, std.time.seconds(1))? }
+
+        assert flipping(state) == [false, false, false, true]
+    }
+}
+
+test "after a suspension of more than two seconds the values snap without flips" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 59, 59)
+        let state = State {}
+        let w = started(mut state)?
+
+        after(mut w, mut state, std.time.seconds(3))?
+
+        assert flipping(state) == [false, false, false, false]
+        assert screen_text(mut w, state) == "10:00"
+    }
+}
+
+test "with reduced motion the digits change without flips" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 59, 59)
+        let state = State { reduced_motion: true }
+        let w = started(mut state)?
+
+        after(mut w, mut state, std.time.seconds(1))?
+
+        assert flipping(state) == [false, false, false, false]
+        assert screen_text(mut w, state) == "10:00"
+    }
+}
+
+test "a flip lasts 450 ms and the loop polls faster while it runs" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 59)
+        let state = State {}
+        let w = started(mut state)?
+        assert state.poll_ms() == 200
+
+        after(mut w, mut state, std.time.seconds(1))?
+        assert state.poll_ms() == 8
+
+        after(mut w, mut state, std.time.millis(449))?
+        assert flipping(state) == [false, false, false, true]
+
+        after(mut w, mut state, std.time.millis(1))?
+        assert flipping(state) == [false, false, false, false]
+        assert state.poll_ms() == 200
+    }
+}
+
+priv fn textured() -> State {
+    let halves: Vec<ui.ImageId> = []
+    for i in 0..20 { halves.push(ui.ImageId { raw: (100 + i).to_u32() }) }
+    let strips: Vec<ui.ImageId> = []
+    for i in 0..6 * flipclock.domain.STRIPS { strips.push(ui.ImageId { raw: (1000 + i).to_u32() }) }
+    let loaded: Vec<Option<Half>> = []
+    for _i in 0..6 { loaded.push(.None) }
+    let state = State {}
+    let faces: Vec<FaceArt> = [FaceArt { face: state.card_faces()[0], rows: flipclock.domain.strip_rows(136), halves }]
+    state.art = Art { faces, strips, loaded }
+    state
+}
+
+priv fn load_wanted(mut w: ui.Scene<Msg>, mut state: State) {
+    for wanted in state.wanted_strips() { state.art.loaded[wanted.position] = .Some(wanted.half) }
+    w.invalidate()
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn images(w: ui.Scene<Msg>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for at in w.slab.v.decl.images { out.push(at.image.raw) }
+    out
+}
+
+test "a flip drops the old upper half and then brings down the new lower half" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 59)
+        let state = textured()
+        let w = started(mut state)?
+        after(mut w, mut state, std.time.seconds(1))?
+
+        assert state.wanted_strips() == [Wanted { position: 3, half: Half { digit: 7, upper: true } }]
+        load_wanted(mut w, mut state)
+        let falling = images(w)
+        assert falling.contains(116) && falling.contains(115)
+        assert falling.contains(1051) && falling.contains(1067)
+        assert falling.len() == 8 + 17
+
+        after(mut w, mut state, std.time.millis(225))?
+        assert state.wanted_strips() == [Wanted { position: 3, half: Half { digit: 8, upper: false } }]
+
+        after(mut w, mut state, std.time.millis(225))?
+        assert state.wanted_strips() == []
+        load_wanted(mut w, mut state)
+        let settled = images(w)
+        assert settled.contains(116) && settled.contains(117)
+        assert settled.len() == 8
+    }
+}
+
+test "a leaf is not drawn with strips still holding another digit" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 59)
+        let state = textured()
+        let w = started(mut state)?
+        after(mut w, mut state, std.time.seconds(1))?
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+
+        assert images(w).len() == 8
+    }
+}
+
+priv fn shown_seconds() -> State {
+    State { settings: flipclock.domain.Settings { show_seconds: true } }
+}
+
+test "shown seconds flip each second" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 8)
+        let state = shown_seconds()
+        let w = started(mut state)?
+
+        after(mut w, mut state, std.time.seconds(1))?
+        assert state.wanted_strips() == [Wanted { position: 5, half: Half { digit: 8, upper: true } }]
+    }
+}
+
+test "seconds ticking while hidden do not cut a running flip short" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 59)
+        let state = State {}
+        let w = started(mut state)?
+
+        after(mut w, mut state, std.time.millis(1800))?
+        after(mut w, mut state, std.time.millis(200))?
+
+        assert flipping(state) == [false, false, false, true]
+    }
+}
+
+test "cards that appear with the seconds preference are set without flips" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 8)
+        let state = State {}
+        let w = started(mut state)?
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings { show_seconds: true }), draw, on)
+        turn(mut w, mut state)?
+
+        assert state.wanted_strips() == []
+    }
+}
+
+test "textures follow the scale and include the seconds cards only when shown" {
+    let medium = State {}
+    assert medium.card_faces().len() == 1
+    assert medium.card_faces()[0].width == 96.0
+
+    let large = State { settings: flipclock.domain.Settings { scale: .Large, show_seconds: true } }
+    assert large.card_faces().len() == 2
+    assert large.card_faces()[0].height == 204.0
+    assert large.card_faces()[1].height == 136.0
+}
+
+test "hiding the seconds while they flip drops their leaves" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+        at(9, 7, 0)
+        let state = State { settings: flipclock.domain.Settings { show_seconds: true } }
+        let w = started(mut state)?
+        after(mut w, mut state, std.time.seconds(1))?
+        assert state.flip_at(5).is_some()
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings {}), draw, on)
+        turn(mut w, mut state)?
+
+        assert state.wanted_strips().is_empty()
+    }
+}

@@ -35,3 +35,8 @@ priv fn four_digits(year: i32) -> str {
     let padded = "000$text"
     if text.len() >= 4 { text } else { padded[padded.len() - 4..padded.len()].clone() }
 }
+
+pub fn Reading.digits(r: flipclock.domain.Reading, show_seconds: bool) -> str {
+    let seconds = if show_seconds { r.second.clone() } else { "" }
+    "${r.hour}${r.minute}$seconds"
+}

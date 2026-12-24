@@ -1,0 +1,5 @@
+namespace flipclock.domain
+
+pub fn portal_prefers_reduced_motion(reduced_motion: str, enable_animations: str) -> bool {
+    reduced_motion.trim() == "v v s \"reduce\"" || enable_animations.trim() == "v v b false"
+}

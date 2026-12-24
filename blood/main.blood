@@ -1,9 +1,8 @@
 namespace flipclock
 
 priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
-priv const CLOCK_POLL_MS: u64 = 200
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
     provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, flipclock.app.SettingsStore.File(preferences) } {
         match move flipclock.app.claim(std.sys.Env.var("XDG_RUNTIME_DIR")) {
@@ -21,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     }
 }
 
-priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } {
+priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } {
     try { run()? } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
@@ -30,12 +29,14 @@ priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
     }
 }
 
-priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
+priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } fails { std.sys.IoError } {
     let settings = flipclock.app.SettingsStore.load()
     let state = flipclock.app.State.start(settings)
+    state.reduced_motion = reduced_motion()
     state.pinned_unavailable = !settings.pinned && !layer_shell_available()
+    let textures = flipclock.Textures {}
     loop {
-        match run_window(mut state)? {
+        match run_window(mut state, mut textures)? {
             .Reopen => {}
             .Exit(status) => return status
         }
@@ -48,7 +49,7 @@ priv enum WindowEnd {
     Exit(u8)
 }
 
-priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
+priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
     let wanted = state.window_spec()
     let w = wanted.size.width
     let h = wanted.size.height
@@ -58,9 +59,12 @@ priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.Windo
         return .Exit(2)
     }
     defer sh.close()
-    if !load_font(mut sh) {
+    let font = load_font(mut sh)
+    if font is .None {
         std.sys.Stdio.eprintln("flipclock: fonte $FONT_FILE não encontrada, usando a padrão")
     }
+    state.art = flipclock.app.Art {}
+    textures.scale = 0.0
 
     let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
     ui.dispatch_with(mut scene, mut state, .Opened(choice), flipclock.app.draw, flipclock.app.on)
@@ -73,25 +77,40 @@ priv fn run_window(mut state: flipclock.app.State) -> WindowEnd needs { ui.Windo
             state.remember_focus(scene.focused())
             return .Reopen
         }
+        if font is .Some(path) {
+            let scale = device_scale(sh)
+            let faces = state.card_faces()
+            if scale != textures.scale || faces != textures.wanted {
+                if !load_textures(mut sh, mut textures, mut state.art, path, faces, scale) {
+                    textures.scale = scale
+                    textures.wanted = state.card_faces()
+                    std.sys.Stdio.eprintln("flipclock: não foi possível preparar os dígitos, seguindo sem animação")
+                }
+                scene.invalidate()
+            }
+            if load_strips(mut sh, textures, mut state.art, state.wanted_strips()) { scene.invalidate() }
+        }
         let kind = scene.step_host_with(state, mut sh, flipclock.app.draw)
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
             let _ = sh.present(mut scene, kind, scene.wants_frame())
         }
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
-            sh.poll_inputs_with(CLOCK_POLL_MS, mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
+            sh.poll_inputs_with(state.poll_ms(), mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
         }
     }
     flipclock.app.turn(mut scene, mut state)?
     .Exit(0)
 }
 
-priv fn load_font(mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+priv fn load_font(mut sh: ui.Window) -> Option<str> needs { ui.WindowHost, std.sys.Fs } {
     let beside = try { std.path.parent(std.sys.Fs.read_link("/proc/self/exe")?)? } catch {
         std.sys.IoError { .. } => ".",
         NotFound => ".",
     }
     let installed = std.path.join(beside, "../share/flipclock/$FONT_FILE")
+    if sh.font(ui.FACE_USER, installed, 0) { return .Some(move installed) }
     let checkout = std.path.join(beside, "assets/$FONT_FILE")
-    sh.font(ui.FACE_USER, installed, 0) || sh.font(ui.FACE_USER, checkout, 0)
+    if sh.font(ui.FACE_USER, checkout, 0) { return .Some(move checkout) }
+    .None
 }

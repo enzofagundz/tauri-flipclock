@@ -57,6 +57,7 @@ O pacote instala o binário, a entrada de menu, os ícones, a fonte em `/usr/sha
 | `app/` | `flipclock.app`: estado, mensagens, `draw`, `on` e `turn` |
 | `main.blood` | fonte, serviços reais e o laço |
 | `surface.blood` | abre o relógio fixado (layer-shell, no canto escolhido) ou em janela, e sonda o layer-shell |
+| `textures.blood` | rasteriza os dígitos, envia as imagens do flip e lê a preferência por menos movimento |
 
 ## Laço
 
@@ -65,6 +66,7 @@ Todo comportamento segue a mesma estrutura:
 - `draw` e `on` são puros. `on` só altera o estado. Para pedir um efeito (gravar configurações, reabrir a janela, comandar um Player), ele registra o pedido no estado.
 - `app.turn` é o único ponto do app que usa serviços: lê o mundo externo (relógio, Players), envia as mensagens correspondentes e executa os pedidos registrados.
 - `main` abre a janela descrita por `State.window_spec` (modo, tamanho e canto) e a anuncia com `.Opened`. Quando `State.needs_reopen` pede outra (tela cheia a partir do fixado, canto, escala, segundos, data ou o painel de configurações), fecha a janela e abre outra, com um `Scene` novo, o mesmo `State` e o mesmo foco no painel.
-- Para cada janela, `main` repete `turn`, `step_host_with`, `present` e `poll_inputs_with`, com espera de até 200 ms.
+- Para cada janela, `main` repete `turn`, `step_host_with`, `present` e `poll_inputs_with`, com espera de até 200 ms (8 ms enquanto há um flip).
+- Entre `turn` e `step_host_with`, `main` envia as texturas pedidas por `State.card_faces` e `State.wanted_strips` e invalida o `Scene`. O envio precisa da janela, por isso não é um serviço.
 
 Os testes usam um `ui.Scene` com `FakeShell`, fornecem serviços fake, chamam `turn` e conferem o texto desenhado. Teclas e cliques entram por `w.input_with`, seguidos de `turn` quando houver efeito.
