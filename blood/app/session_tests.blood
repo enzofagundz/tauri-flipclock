@@ -1,0 +1,66 @@
+namespace flipclock.app
+
+priv layer Windows.Scripted(log: view std.sync.Channel<str>, steps: view std.sync.Channel<str>): Windows {
+    fn show(mut state: State) -> WindowEnd fails { std.sys.IoError } {
+        let spec = state.window_spec()
+        let _ = log.try_send(if state.fullscreen { "fullscreen window" } else if spec.mode == .Pinned { "pinned window" } else { "plain window" })
+        let step = match steps.try_recv() {
+            .Ok(next) => move next
+            .Err(_) => "quit"
+        }
+        if step == "quit" { return .Exit(0) }
+        if step == "broken" { fail std.sys.IoError { path: "/etc/localtime", kind: .NotFound } }
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        ui.dispatch_with(mut w, mut state, .ToggleFullscreen, draw, on)
+        .Reopen
+    }
+}
+
+priv layer SingleInstance.Recorded(log: view std.sync.Channel<str>): SingleInstance needs { std.sys.Fs } {
+    fn claim() -> Claim {
+        .Unguarded
+    }
+
+    fn release(move claim: Claim) {
+        match move claim {
+            .Primary(fd) => std.sys.Fs.close_quiet(move fd)
+            .Secondary => {}
+            .Unguarded => { let _ = log.try_send("lock released") }
+        }
+    }
+}
+
+priv fn session(script: [str]) -> (u8, str) needs { std.sys.Stdio, std.sys.Fs } {
+    let log = std.sync.Channel<str>.new(0)
+    let steps = std.sync.Channel<str>.new(0)
+    for step in script { let _ = steps.try_send(step.clone()) }
+    let status: u8 = 0
+    provide { Windows.Scripted(log, steps), SingleInstance.Recorded(log) } {
+        let state = State.start(flipclock.domain.Settings { pinned: true })
+        status = show_until_exit(mut state, SingleInstance.claim())
+    }
+    let seen: Vec<str> = []
+    while log.try_recv() is .Ok(entry) { seen.push(move entry) }
+    std.sync.Channel.release(move log)
+    std.sync.Channel.release(move steps)
+    (status, std.text.join(seen, ", "))
+}
+
+test "the window is closed and opened again until it quits, and only then is the lock released" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (status, seen) = session(["fullscreen", "back"])
+
+        assert status == 0
+        assert seen == "pinned window, fullscreen window, pinned window, lock released"
+    }
+}
+
+test "the lock is released when the local time zone cannot be read" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (status, seen) = session(["broken"])
+
+        assert status == 1
+        assert seen == "pinned window, lock released"
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "flipclock: não foi possível ler o fuso horário local\n"
+    }
+}

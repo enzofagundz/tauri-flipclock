@@ -40,6 +40,7 @@ Para ver as mensagens de erro, abra pelo terminal com `flipclock`.
 
 - [ ] Fixar mostra o aviso de reinício; ao reabrir, o relógio está fixado.
 - [ ] Soltar mostra o aviso de reinício; ao reabrir, está em modo janela.
+- [ ] Depois de Fixar ou Soltar, o aviso continua ao mudar outra opção e ao reabrir o painel, e some ao desfazer a escolha.
 - [ ] Em cada um dos quatro cantos, o relógio fica a 24 px das duas bordas, e a troca vale na hora.
 - [ ] Pequeno, Médio e Grande, com segundos, data e AM/PM ligados, não cortam nada.
 - [ ] O relógio fica acima de um terminal e de um navegador com foco.
@@ -65,6 +66,7 @@ Para ver as mensagens de erro, abra pelo terminal com `flipclock`.
 - [ ] Abrir de novo pelo terminal avisa que já está em execução e sai; só há um relógio.
 - [ ] Abrir de novo pelo menu do sistema não cria outro relógio (a janela existente não vem para frente, limitação conhecida).
 - [ ] Depois de `kill -9`, o app abre normalmente.
+- [ ] Saia enquanto uma capa remota ainda carrega e abra de novo em seguida: o app abre.
 
 ## Now Playing (tela cheia)
 

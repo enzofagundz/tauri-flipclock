@@ -190,6 +190,8 @@ test "Fixar saves the flipped preference and warns that it needs a restart" {
         for pinned in [false, true] {
             let state = timed()
             state.settings = flipclock.domain.Settings { pinned }
+            let running: flipclock.domain.WindowMode = if pinned { .Pinned } else { .Windowed }
+            state.home = running
             let w = ui.Scene.open<Msg>(64, 464.0, 440.0)
 
             choose(mut w, mut state, .Pin)
@@ -197,7 +199,7 @@ test "Fixar saves the flipped preference and warns that it needs a restart" {
 
             assert !state.menu_open
             assert SettingsStore.load().pinned == !pinned
-            assert state.window_mode() == .Windowed
+            assert state.window_mode() == running
             assert paint(mut w, state).contains("Reinicie o Flipclock para aplicar esta alteração.")
         }
     }

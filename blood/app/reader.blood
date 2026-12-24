@@ -35,11 +35,18 @@ pub struct Reader {
     priv quiet_ms: u64 = 0
     priv retry_in: u64 = 0
     priv refused: Vec<Refusal> = []
+    priv heard: Vec<flipclock.domain.PlayerSnapshot> = []
+    priv unsettled: bool = false
+}
+
+@derive(Copy)
+priv struct Command {
+    transport: flipclock.domain.Transport
 }
 
 priv struct Refusal {
     player: str
-    reason: str
+    command: Command
 }
 
 pub fn Reader.listen(mut r: Reader, listening: bool) {
@@ -49,18 +56,31 @@ pub fn Reader.listen(mut r: Reader, listening: bool) {
 }
 
 pub fn Reader.press(mut r: Reader, player: str, transport: flipclock.domain.Transport) needs { SessionBus } {
-    if !r.listening || r.bus == 0 || !flipclock.domain.is_browser_player(player) { return }
-    let member = transport.member()
-    let reason = "o player $player recusou o comando $member"
+    if !r.listening || r.bus == 0 || !r.offers(player, transport) { return }
     let others: Vec<Refusal> = []
     for refusal in r.refused {
-        if refusal.reason != reason { others.push(refusal.clone()) }
+        if refusal.player != player || refusal.command.transport != transport { others.push(refusal.clone()) }
     }
-    if !SessionBus.call(r.bus, player, member) {
-        others.push(Refusal { player: player.clone(), reason: move reason })
+    if !SessionBus.call(r.bus, player, transport.member()) {
+        others.push(Refusal { player: player.clone(), command: Command { transport } })
     }
     r.refused = move others
     r.quiet_ms = SCAN_MS
+    r.unsettled = true
+}
+
+priv fn Reader.offers(r: Reader, player: str, transport: flipclock.domain.Transport) -> bool {
+    for known in r.heard {
+        if known.bus_name == player { return known.can.allows(transport) }
+    }
+    false
+}
+
+priv fn Reader.playing(r: Reader) -> bool {
+    for known in r.heard {
+        if known.status == .Playing { return true }
+    }
+    false
 }
 
 pub fn Reader.step(mut r: Reader) -> Option<flipclock.domain.PlayersReport> needs { SessionBus } {
@@ -72,6 +92,7 @@ pub fn Reader.step(mut r: Reader) -> Option<flipclock.domain.PlayersReport> need
     match SessionBus.wait(r.bus, WAIT_MS) {
         .Signal => .Some(r.scan())
         .Quiet => {
+            if !r.unsettled && !r.playing() { return .None }
             r.quiet_ms += WAIT_MS
             if r.quiet_ms < SCAN_MS { return .None }
             .Some(r.scan())
@@ -91,13 +112,16 @@ priv fn Reader.connect(mut r: Reader) -> Option<flipclock.domain.PlayersReport> 
     r.bus = SessionBus.open()
     if r.bus == 0 {
         r.retry_in = RETRY_STEPS
-        return .Some(failed("não foi possível conectar ao D-Bus da sessão"))
+        let report = failed("não foi possível conectar ao D-Bus da sessão")
+        return .Some(flipclock.domain.PlayersReport { present: .Some([]), ..move report })
     }
     .Some(r.scan())
 }
 
 priv fn Reader.disconnect(mut r: Reader) needs { SessionBus } {
     if r.bus == 0 { return }
+    r.heard = []
+    r.unsettled = false
     SessionBus.close(r.bus)
     r.bus = 0
 }
@@ -105,6 +129,7 @@ priv fn Reader.disconnect(mut r: Reader) needs { SessionBus } {
 priv fn Reader.scan(mut r: Reader) -> flipclock.domain.PlayersReport needs { SessionBus } {
     r.quiet_ms = 0
     let .Some(names) = SessionBus.names(r.bus) else {
+        r.unsettled = true
         return failed("não foi possível listar os players no D-Bus")
     }
     let present: Vec<str> = []
@@ -120,9 +145,11 @@ priv fn Reader.scan(mut r: Reader) -> flipclock.domain.PlayersReport needs { Ses
             failures.push("não foi possível ler o player $name")
         }
     }
+    r.unsettled = !failures.is_empty()
+    r.heard = players.clone()
     let still: Vec<Refusal> = []
     for refusal in r.refused {
-        failures.push(refusal.reason.clone())
+        failures.push("o player ${refusal.player} recusou o comando ${refusal.command.transport.member()}")
         if present.contains(refusal.player) { still.push(refusal.clone()) }
     }
     r.refused = move still

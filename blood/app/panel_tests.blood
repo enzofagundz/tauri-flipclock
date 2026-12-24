@@ -57,7 +57,7 @@ priv fn click_at(mut w: ui.Scene<Msg>, mut state: State, x: f32, y: f32) {
 test "every preference is applied at once and saved" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
         let w = scene()
-        let state = State {}
+        let state = State { home: .Windowed }
         turn(mut w, mut state)?
         ctrl_comma(mut w, mut state)
 
@@ -89,6 +89,15 @@ test "pinning is saved, asks for a restart and leaves the running window alone" 
 
         activate(mut w, mut state, .Seconds)
         turn(mut w, mut state)?
+        assert shown(mut w, state).contains("Reinicie o Flipclock")
+
+        activate(mut w, mut state, .Close)
+        ctrl_comma(mut w, mut state)
+        assert shown(mut w, state).contains("Reinicie o Flipclock")
+
+        activate(mut w, mut state, .Pinned)
+        turn(mut w, mut state)?
+        assert !SettingsStore.load().pinned
         assert !shown(mut w, state).contains("Reinicie o Flipclock")
     }
 }
@@ -195,7 +204,7 @@ test "the close button and a click outside the card close the panel" {
 test "no control of the panel is cut by its window" {
     let size = PANEL_SIZE
     for unavailable in [false, true] {
-        let state = State { settings_open: true, pinned_unavailable: unavailable, restart_needed: !unavailable, save_failed: true }
+        let state = State { settings_open: true, pinned_unavailable: unavailable, settings: flipclock.domain.Settings { pinned: true }, home: .Windowed, save_failed: true }
         let w = ui.Scene.open<Msg>(64, size.width, size.height)
         let _ = shown(mut w, state)
         let card = ui.key("root").child("settings").child("center").child("card")

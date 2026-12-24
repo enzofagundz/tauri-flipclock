@@ -82,9 +82,7 @@ priv fn menu_entries(mut v: ui.View<Msg>, s: State) {
     v.col("list", ui.Box { w: .Fixed { pt: MENU_WIDTH }, h: .Hug, style: surface }) { mut v =>
         v.describe_dialog()
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseMenu)
-        v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
-        v.key(ui.KeyIn.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit)
-        v.key(ui.KeyIn.Char { ch: 44 }, ui.Mods { cmd: true }, .OpenSettings)
+        shortcuts(mut v)
         entry(mut v, .Settings, "Configurações", .OpenSettings)
         if s.pinned_unavailable {
             unavailable(mut v, "Fixar (indisponível)")

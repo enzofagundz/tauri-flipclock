@@ -24,6 +24,12 @@ priv layer SessionBus.Fake(calls: view std.sync.Channel<str>, wake: Wake, up: bo
         wire.push_byte(0)
         wire.push_str(if interface == "org.mpris.MediaPlayer2" { "Zen" } else { "Playing" })
         wire.push_byte(0)
+        for member in ["CanPause", "CanGoPrevious", "CanGoNext"] {
+            wire.push_str(member)
+            wire.push_byte(0)
+            wire.push_str("1")
+            wire.push_byte(0)
+        }
         .Some(std.bytes.Bytes.into_vec(move wire))
     }
 
@@ -132,6 +138,99 @@ test "an unreachable bus is reported and retried only after two seconds" {
     }
 }
 
+priv layer SessionBus.Limited(calls: view std.sync.Channel<str>): SessionBus {
+    fn open() -> u64 { 7 }
+
+    fn close(bus: u64) {}
+
+    fn names(bus: u64) -> Option<Vec<str>> { .Some([ZEN]) }
+
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> {
+        .Some(wire([("PlaybackStatus", "Paused"), ("CanPause", "1")]))
+    }
+
+    fn wait(bus: u64, millis: u64) -> Wake { .Quiet }
+
+    fn call(bus: u64, name: str, member: str) -> bool {
+        let _ = calls.try_send("$name $member")
+        true
+    }
+}
+
+priv fn wire(pairs: [(str, str)]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for pair in pairs {
+        out.push_str(pair.0)
+        out.push_byte(0)
+        out.push_str(pair.1)
+        out.push_byte(0)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "a command the player does not offer is never sent" {
+    let calls = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move calls)
+    provide { SessionBus.Limited(calls) } {
+        let reader = Reader {}
+        reader.listen(true)
+        let _ = reader.step()
+
+        reader.press(ZEN, .Next)
+        reader.press(ZEN, .Previous)
+        reader.press("org.mpris.MediaPlayer2.chrome.unheard", .PlayPause)
+        reader.press(ZEN, .PlayPause)
+
+        assert made(calls) == ["$ZEN PlayPause"]
+    }
+}
+
+test "a bus with only paused players is not polled" {
+    let calls = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move calls)
+    provide { SessionBus.Limited(calls) } {
+        let reader = Reader {}
+        reader.listen(true)
+        let _ = reader.step()
+
+        for _i in 0..12 { assert reader.step() is .None }
+    }
+}
+
+priv layer SessionBus.Dying(opened: view std.sync.Channel<str>): SessionBus {
+    fn open() -> u64 {
+        if opened.try_recv() is .Ok(_) { 7 } else { 0 }
+    }
+
+    fn close(bus: u64) {}
+
+    fn names(bus: u64) -> Option<Vec<str>> { .Some([ZEN]) }
+
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> {
+        .Some(wire([("PlaybackStatus", "Playing")]))
+    }
+
+    fn wait(bus: u64, millis: u64) -> Wake { .Lost }
+
+    fn call(bus: u64, name: str, member: str) -> bool { true }
+}
+
+test "players are forgotten once the lost bus cannot be reopened" {
+    let opened = std.sync.Channel<str>.new(0)
+    defer std.sync.Channel.release(move opened)
+    let _ = opened.try_send("once")
+    provide { SessionBus.Dying(opened) } {
+        let reader = Reader {}
+        reader.listen(true)
+        let shown = flipclock.domain.NowPlayingState.new()
+        for _i in 0..3 {
+            if reader.step() is .Some(report) { shown.hear(report) }
+        }
+
+        assert shown.current() is .None
+    }
+}
+
 test "a command reaches only a browser, and only while the reader is on" {
     let calls = std.sync.Channel<str>.new(0)
     defer std.sync.Channel.release(move calls)
@@ -192,7 +291,9 @@ priv layer SessionBus.Closing(listed: view std.sync.Channel<str>): SessionBus {
         if listed.try_recv() is .Ok(name) { .Some([name]) } else { .Some([]) }
     }
 
-    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> { .Some([]) }
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> {
+        .Some(wire([("CanGoNext", "1")]))
+    }
 
     fn wait(bus: u64, millis: u64) -> Wake { .Signal }
 

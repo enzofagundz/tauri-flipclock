@@ -4,12 +4,12 @@ priv fn at(hour: i64, minute: i64, second: i64) needs { std.sys.Clock.TestContro
     std.sys.Clock.Test.advance(std.time.seconds(hour * 3600 + minute * 60 + second))
 }
 
-priv fn after(mut w: ui.Scene<Msg>, mut state: State, d: std.time.Duration) needs { std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
+priv fn after(mut w: ui.Scene<Msg>, mut state: State, d: std.time.Duration) needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
     std.sys.Clock.Test.advance(d)
     turn(mut w, mut state)?
 }
 
-priv fn started(mut state: State) -> ui.Scene<Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
+priv fn started(mut state: State) -> ui.Scene<Msg> needs { std.sys.Clock, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
     let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
     turn(mut w, mut state)?
     w

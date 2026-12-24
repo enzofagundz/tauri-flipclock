@@ -1,6 +1,6 @@
 # Aceite de paridade da versão em Blood
 
-Blood 0.0.22. Levantamento das 54 histórias da spec, feito pela leitura do código e dos 157 testes. Nada foi executado na tela nem instalado neste levantamento.
+Blood 0.0.22. Levantamento das 54 histórias da spec, feito pela leitura do código e dos 163 testes. Nada foi executado na tela nem instalado neste levantamento.
 
 Na coluna "Base": "teste" é teste automático que cobre o comportamento com fakes; "código" é só leitura do código; "manual" depende do [checklist](manual-checklist.md) para ser confirmado. As ressalvas estão em [`limitacoes-blood.md`](limitacoes-blood.md).
 
@@ -33,7 +33,7 @@ Na coluna "Base": "teste" é teste automático que cobre o comportamento com fak
 | 25 fechar o menu | implementada | teste |
 | 26 `Ctrl+,` | implementada | teste, manual |
 | 27 `Ctrl+Q` | implementada pelo `pkg/ui` | código, manual |
-| 28 F11 e Esc | parcial: F11 não age no modo fixado | teste, manual |
+| 28 F11 e Esc | parcial: F11 não age no modo fixado | manual; o teste cobre o atalho do app, que o `pkg/ui` no Linux não entrega |
 | 29 Tab com foco visível | implementada; o botão do menu aparece, sem anel | teste, manual |
 | 30 mudanças na hora | implementada; reabre a janela em alguns casos | teste |
 | 31 preferências sobrevivem | implementada | teste, manual |
@@ -60,6 +60,8 @@ Na coluna "Base": "teste" é teste automático que cobre o comportamento com fak
 | 52 remoção limpa | implementada | manual |
 | 53 documento de limitações | feito | |
 | 54 branch própria, Rust mantido | feito | `git` |
+
+Relógio, armazenamento de configurações, janela, leitor de Players, download de capas e instância única são `service`s, com fakes nos testes. A camada real da janela (fonte, texturas e laço de eventos) fica em `main` e só o checklist a cobre.
 
 Nenhuma história ficou sem implementação e sem registro. A 11 não foi implementada; a 10 e a 28 estão incompletas.
 

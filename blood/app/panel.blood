@@ -104,14 +104,13 @@ priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
             v.col("card", ui.Box { w: .Fixed { pt: CARD_WIDTH }, h: .Hug, style: surface }) { mut v =>
                 v.describe_dialog()
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseSettings)
-                v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
-                v.key(ui.KeyIn.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit)
+                shortcuts(mut v)
                 head(mut v)
                 toggles(mut v, s)
                 corners(mut v, s.settings)
                 scales(mut v, s.settings)
-                if s.restart_needed || s.save_failed { v.spacer("notices_gap", .Fill, .Fixed { pt: 6.0 }) }
-                if s.restart_needed { note(mut v, "restart", "Reinicie o Flipclock para aplicar esta alteração.", "") }
+                if s.restart_needed() || s.save_failed { v.spacer("notices_gap", .Fill, .Fixed { pt: 6.0 }) }
+                if s.restart_needed() { note(mut v, "restart", "Reinicie o Flipclock para aplicar esta alteração.", "") }
                 if s.save_failed { note(mut v, "save_error", "Não foi possível salvar as configurações.", "") }
             }
         }

@@ -12,20 +12,10 @@ priv fn card_face(size: flipclock.domain.Size, digit_pt: f32, radius: f32) -> fl
 }
 
 priv fn look(scale: flipclock.domain.Scale) -> Look {
-    let digit_pt: f32 = match scale {
-        .Small => 54.0,
-        .Medium => 82.0,
-        .Large => 124.0,
-    }
-    let radius: f32 = match scale {
-        .Small => 5.0,
-        .Medium => 6.0,
-        .Large => 8.0,
-    }
-    let meridiem_pt: f32 = match scale {
-        .Small => 9.0,
-        .Medium => 11.0,
-        .Large => 14.0,
+    let (digit_pt, radius, meridiem_pt): (f32, f32, f32) = match scale {
+        .Small => (54.0, 5.0, 9.0),
+        .Medium => (82.0, 6.0, 11.0),
+        .Large => (124.0, 8.0, 14.0),
     }
     Look {
         main: card_face(flipclock.domain.card_size(scale), digit_pt, radius),
@@ -34,11 +24,15 @@ priv fn look(scale: flipclock.domain.Scale) -> Look {
     }
 }
 
+priv fn shortcuts(mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
+    v.key(ui.KeyIn.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit)
+    v.key(ui.KeyIn.Char { ch: 44 }, ui.Mods { cmd: true }, .OpenSettings)
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     if !s.settings_open && !s.menu_open {
-        v.key(ui.KeyIn.F { n: 11 }, ui.Mods {}, .ToggleFullscreen)
-        v.key(ui.KeyIn.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit)
-        v.key(ui.KeyIn.Char { ch: 44 }, ui.Mods { cmd: true }, .OpenSettings)
+        shortcuts(mut v)
         if s.fullscreen { v.key(ui.KeyIn.Escape, ui.Mods {}, .LeaveFullscreen) }
     }
     v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>

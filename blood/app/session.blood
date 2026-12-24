@@ -1,0 +1,31 @@
+namespace flipclock.app
+
+@derive(Copy, Eq)
+pub enum WindowEnd {
+    Reopen
+    Exit(u8)
+}
+
+pub service Windows {
+    fn show(mut state: State) -> WindowEnd fails { std.sys.IoError };
+}
+
+pub fn show_until_exit(mut state: State, move claim: Claim) -> u8 needs { Windows, SingleInstance, std.sys.Stdio } {
+    let status = try { show_windows(mut state)? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
+            1
+        }
+    }
+    SingleInstance.release(move claim)
+    status
+}
+
+priv fn show_windows(mut state: State) -> u8 needs { Windows } fails { std.sys.IoError } {
+    loop {
+        match Windows.show(mut state)? {
+            .Reopen => {}
+            .Exit(status) => return status
+        }
+    }
+}

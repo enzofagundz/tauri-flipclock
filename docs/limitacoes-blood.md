@@ -37,7 +37,7 @@ Por isso o app usa um laço próprio. A estrutura está descrita em `blood/READM
 
 A segunda abertura avisa no `stderr` que o Flipclock já está em execução e encerra, mas a janela existente continua onde estava. No Wayland, levantar uma janela depende do protocolo `xdg-activation`, que o `pkg/ui` não implementa (não há nenhuma referência a ele no código do pacote). Pelo menu do sistema, a segunda abertura não mostra aviso nenhum.
 
-A instância única é um `flock` em `$XDG_RUNTIME_DIR/flipclock.lock`, liberado pelo kernel quando o processo morre. Sem `XDG_RUNTIME_DIR`, ou se a trava não puder ser criada, o app abre sem a proteção.
+A instância única é um `flock` em `$XDG_RUNTIME_DIR/flipclock.lock`, liberado pelo app assim que a última janela fecha e, se o processo morrer antes, pelo kernel. Sem `XDG_RUNTIME_DIR`, ou se a trava não puder ser criada, o app abre sem a proteção.
 
 ### A tela cheia do modo fixado usa outra janela
 
@@ -87,7 +87,7 @@ O `View.text` do `pkg/ui` só quebra linha. O card corta cada linha por uma esti
 
 Os ícones de faixa anterior, tocar, pausar e próxima faixa são triângulos num canvas, sem antialiasing.
 
-A posição é consultada relendo os Players a cada 1 s, e não só o selecionado como na versão em Rust.
+Enquanto algum Browser estiver tocando, a posição é consultada relendo todos os Players a cada 1 s, e não só o selecionado como na versão em Rust. Com todos pausados ou parados não há consulta periódica: o app depende dos sinais do D-Bus, e um Player que mude de estado sem emitir `PropertiesChanged` só é percebido no sinal seguinte.
 
 ### O download de capas remotas tem restrições
 
@@ -95,7 +95,11 @@ O cliente HTTP e o TLS do Blood são pre-alpha e não auditados. Ele só fala TL
 
 A recusa de certificado vencido, ainda não válido, com nome errado, de autoridade desconhecida e autoassinado foi conferida contra um servidor TLS 1.3 local. Revogação não é verificada contra OCSP nem CRL.
 
-Os downloads são feitos um de cada vez. Se uma capa travar, a da faixa seguinte pode esperar até 10 s.
+As capas, locais e remotas, são carregadas uma de cada vez numa tarefa paralela. Se um download travar, a capa da faixa seguinte pode esperar até 10 s. O limite de 10 s vale para o download inteiro: foi conferido contra um servidor TLS 1.3 local que entrega cabeçalho ou corpo aos poucos, com e sem redirecionamento.
+
+### O processo pode demorar até 10 s para terminar depois de sair
+
+O cancelamento de tarefas do Blood não interrompe um `connect` TCP em andamento. Ao sair enquanto uma capa tenta conectar a um endereço que não responde, as janelas fecham e a trava de instância única é liberada na hora, mas o processo só termina quando o limite do download acaba (medido: 9,1 s). Travas no TLS, nos cabeçalhos ou no corpo são canceladas em cerca de 0,1 s.
 
 ### Não há suporte a leitor de tela
 

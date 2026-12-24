@@ -13,7 +13,7 @@ pub enum Msg {
     Heard(flipclock.domain.PlayersReport),
     Silenced,
     Press(str, flipclock.domain.Transport),
-    CoverLoaded(str, Option<flipclock.domain.Cover>),
+    CoverLoaded(flipclock.domain.Track, Option<flipclock.domain.Cover>),
     ToggleFullscreen,
     LeaveFullscreen,
     OpenSettings,
@@ -41,7 +41,6 @@ pub struct State {
     pub covering: bool = false
     pub focus: ui.Id = ui.Id.none()
     pub previous: flipclock.domain.Settings = flipclock.domain.Settings {}
-    pub restart_needed: bool = false
     pub save_failed: bool = false
     pub reduced_motion: bool = false
     pub observed: Option<std.time.Timestamp> = .None
@@ -53,7 +52,7 @@ pub struct State {
     pub following: bool = false
     pub presses: Vec<(str, flipclock.domain.Transport)> = []
     pub cover: Option<flipclock.domain.Cover> = .None
-    pub cover_source: str = ""
+    pub cover_source: flipclock.domain.Track = flipclock.domain.Track {}
     pub cover_serial: u64 = 0
 }
 
@@ -79,6 +78,10 @@ pub fn State.window_spec(s: State) -> WindowSpec {
     }
     let corner: flipclock.domain.Corner = if mode == .Pinned { s.settings.corner } else { .TopRight }
     WindowSpec { mode, size, corner }
+}
+
+pub fn State.restart_needed(s: State) -> bool {
+    !s.pinned_unavailable && s.settings.pinned != (s.home == .Pinned)
 }
 
 pub fn State.needs_reopen(s: State, open: WindowSpec) -> bool {
@@ -149,7 +152,6 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Change(settings) => apply_settings(mut s, settings),
         .SaveFailed => {
             s.settings = s.previous
-            s.restart_needed = false
             s.save_failed = true
         }
         .Heard(report) => {
@@ -160,7 +162,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.players = flipclock.domain.NowPlayingState.new()
             s.failures = []
             s.presses = []
-            forget_cover(mut s, "")
+            forget_cover(mut s, flipclock.domain.Track {})
         }
         .CoverLoaded(source, cover) => {
             if source == s.cover_source {
@@ -225,7 +227,6 @@ priv fn start_flips(mut s: State, move reading: flipclock.domain.Reading, gap: O
 
 priv fn apply_settings(mut s: State, settings: flipclock.domain.Settings) {
     if !s.save_requested { s.previous = s.settings }
-    s.restart_needed = settings.pinned != s.settings.pinned
     s.save_failed = false
     s.settings = settings
     s.save_requested = true
@@ -235,7 +236,6 @@ priv fn open_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.menu_open = false
     if s.settings_open { return }
     s.settings_open = true
-    s.restart_needed = false
     s.save_failed = false
     s.focus = control(.Format)
     cmds.focus(s.focus)
@@ -248,7 +248,7 @@ priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
     if s.home == .Windowed { cmds.fullscreen() }
 }
 
-pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players, Covers } fails { std.sys.IoError } {
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
     if s.save_requested {
         s.save_requested = false
         try { SettingsStore.save(s.settings)? } catch {

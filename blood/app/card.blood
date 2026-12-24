@@ -128,17 +128,16 @@ priv fn controls(mut v: ui.View<Msg>, now: flipclock.domain.NowPlaying) {
     }
 }
 
+priv fn control_face(transport: flipclock.domain.Transport, playing: bool) -> (Icon, str) {
+    match transport {
+        .Previous => (Icon.Previous, "Faixa anterior")
+        .PlayPause => if playing { (Icon.Pause, "Pausar") } else { (Icon.Play, "Reproduzir") }
+        .Next => (Icon.Next, "Próxima faixa")
+    }
+}
+
 priv fn control_button(mut v: ui.View<Msg>, now: flipclock.domain.NowPlaying, transport: flipclock.domain.Transport) {
-    let icon = match transport {
-        .Previous => Icon.Previous
-        .PlayPause => if now.playing { Icon.Pause } else { Icon.Play }
-        .Next => Icon.Next
-    }
-    let name = match transport {
-        .Previous => "Faixa anterior"
-        .PlayPause => if now.playing { "Pausar" } else { "Reproduzir" }
-        .Next => "Próxima faixa"
-    }
+    let (icon, name) = control_face(transport, now.playing)
     v.stack(transport_key(transport), ui.Box { w: .Fixed { pt: BUTTON_WIDTH }, h: .Fixed { pt: BUTTON_HEIGHT } }) { mut v =>
         let hit = v.style(ui.Style {
             radius: 4.0

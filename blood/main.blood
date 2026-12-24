@@ -7,24 +7,24 @@ priv const COVER_QUEUE: u64 = 4
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
     let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
     provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, std.tasks.PoolTasks, flipclock.app.SessionBus.Libdbus, flipclock.app.SettingsStore.File(preferences) } {
-        provide { http.DnsLookup, http.ClientFetch(flipclock.app.cover_client_config()) } {
-            match move flipclock.app.claim(std.sys.Env.var("XDG_RUNTIME_DIR")) {
-                .Primary(fd) => {
-                    let status = run_listening()
-                    flipclock.app.release(.Primary(move fd))
-                    status
-                }
-                .Secondary => {
-                    std.sys.Stdio.eprintln("flipclock: já está em execução")
-                    0
-                }
-                .Unguarded => run_listening()
+        provide { http.DnsLookup, http.ClientFetch(flipclock.app.cover_client_config()), flipclock.app.SingleInstance.Lock(std.sys.Env.var("XDG_RUNTIME_DIR")) } {
+            let claim = flipclock.app.SingleInstance.claim()
+            if claim is .Secondary {
+                std.sys.Stdio.eprintln("flipclock: já está em execução")
+                flipclock.app.SingleInstance.release(move claim)
+                0
+            } else {
+                run_listening(move claim)
             }
         }
     }
 }
 
-priv fn run_listening() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, http.Client, flipclock.app.SessionBus, flipclock.app.SettingsStore } {
+priv fn run_listening(move claim: flipclock.app.Claim) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, http.Client, flipclock.app.SessionBus, flipclock.app.SettingsStore, flipclock.app.SingleInstance } {
+    let settings = flipclock.app.SettingsStore.load()
+    let state = flipclock.app.State.start(settings)
+    state.reduced_motion = reduced_motion()
+    state.pinned_unavailable = !settings.pinned && !layer_shell_available()
     let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(REPORT_QUEUE)
     let orders = std.sync.Channel<flipclock.app.ReaderOrder>.new(0)
     let downloads = std.sync.Channel<flipclock.app.CoverOrder>.new(0)
@@ -32,11 +32,13 @@ priv fn run_listening() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
     let status: u8 = 0
     scope {
         let reader = fork { flipclock.app.run_reader(reports, orders) }
-        let downloader = fork { flipclock.app.run_downloader(downloads, covers) }
-        provide { flipclock.app.Players.Link(reports, orders), flipclock.app.Covers.Link(downloads, covers) } { status = run_reporting() }
+        let loader = fork { flipclock.app.run_cover_loader(downloads, covers) }
+        provide { flipclock.app.Players.Link(reports, orders), flipclock.app.Covers.Link(downloads, covers) } {
+            provide { flipclock.app.Windows.Screen } { status = flipclock.app.show_until_exit(mut state, move claim) }
+        }
         let _ = orders.try_send(.Stop)
         let _ = downloads.try_send(.Stop)
-        std.tasks.Task.cancel(move downloader)
+        std.tasks.Task.cancel(move loader)
         std.tasks.Task.join_ok(move reader)
     }
     std.sync.Channel.release(move downloads)
@@ -46,36 +48,13 @@ priv fn run_listening() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
     status
 }
 
-priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } {
-    try { run()? } catch {
-        std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
-            1
-        }
+priv layer flipclock.app.Windows.Screen: flipclock.app.Windows needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } {
+    fn show(mut state: flipclock.app.State) -> flipclock.app.WindowEnd fails { std.sys.IoError } {
+        run_window(mut state)?
     }
 }
 
-priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } fails { std.sys.IoError } {
-    let settings = flipclock.app.SettingsStore.load()
-    let state = flipclock.app.State.start(settings)
-    state.reduced_motion = reduced_motion()
-    state.pinned_unavailable = !settings.pinned && !layer_shell_available()
-    let textures = flipclock.Textures {}
-    loop {
-        match run_window(mut state, mut textures)? {
-            .Reopen => {}
-            .Exit(status) => return status
-        }
-    }
-}
-
-@derive(Copy)
-priv enum WindowEnd {
-    Reopen
-    Exit(u8)
-}
-
-priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } fails { std.sys.IoError } {
+priv fn run_window(mut state: flipclock.app.State) -> flipclock.app.WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } fails { std.sys.IoError } {
     let wanted = state.window_spec()
     let w = wanted.size.width
     let h = wanted.size.height
@@ -90,7 +69,7 @@ priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textu
         std.sys.Stdio.eprintln("flipclock: fonte $FONT_FILE não encontrada, usando a padrão")
     }
     state.art = flipclock.app.Art {}
-    textures.scale = 0.0
+    let textures = Textures {}
 
     let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
     ui.dispatch_with(mut scene, mut state, .Opened(choice), flipclock.app.draw, flipclock.app.on)

@@ -8,23 +8,23 @@ pub struct CoverError {
 }
 
 pub enum CoverOrder {
-    Fetch(str, str),
+    Fetch(flipclock.domain.Track, flipclock.domain.ArtworkRef),
     Stop,
 }
 
 pub struct FetchedCover {
-    pub source: str
+    pub source: flipclock.domain.Track
     pub cover: Option<flipclock.domain.Cover> = .None
     pub failure: str = ""
 }
 
 pub service Covers default Covers.None {
-    fn fetch(source: str, url: str);
+    fn fetch(source: flipclock.domain.Track, art: flipclock.domain.ArtworkRef);
     fn fetched() -> Option<FetchedCover>;
 }
 
 pub layer Covers.None: Covers {
-    fn fetch(source: str, url: str) {}
+    fn fetch(source: flipclock.domain.Track, art: flipclock.domain.ArtworkRef) {}
 
     fn fetched() -> Option<FetchedCover> {
         .None
@@ -32,8 +32,8 @@ pub layer Covers.None: Covers {
 }
 
 pub layer Covers.Link(orders: view std.sync.Channel<CoverOrder>, results: view std.sync.Channel<FetchedCover>): Covers {
-    fn fetch(source: str, url: str) {
-        let _ = orders.try_send(.Fetch(source.clone(), url.clone()))
+    fn fetch(source: flipclock.domain.Track, art: flipclock.domain.ArtworkRef) {
+        let _ = orders.try_send(.Fetch(source.clone(), art.clone()))
     }
 
     fn fetched() -> Option<FetchedCover> {
@@ -44,21 +44,20 @@ pub layer Covers.Link(orders: view std.sync.Channel<CoverOrder>, results: view s
     }
 }
 
-pub fn serve_covers(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) -> bool needs { http.Client, std.sys.Clock } {
-    let source = ""
-    let url = ""
+pub fn load_next_cover(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let newest: Option<(flipclock.domain.Track, flipclock.domain.ArtworkRef)> = .None
     while orders.try_recv() is .Ok(order) {
         match move order {
-            .Fetch(next_source, next_url) => {
-                source = move next_source
-                url = move next_url
-            }
+            .Fetch(source, art) => newest = .Some((move source, move art))
             .Stop => return false
         }
     }
-    if url.is_empty() { return true }
+    let .Some((source, art)) = move newest else { return true }
     let result = try {
-        let cover = download_cover(url)?
+        let cover = match move art {
+            .Remote(url) => download_cover(url)?
+            .Local(path) => read_cover(path)?
+        }
         FetchedCover { source: source.clone(), cover: .Some(move cover) }
     } catch {
         CoverError { reason } => FetchedCover { source: source.clone(), failure: reason.clone() }
@@ -67,8 +66,22 @@ pub fn serve_covers(orders: std.sync.Channel<CoverOrder>, results: std.sync.Chan
     true
 }
 
-pub fn run_downloader(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) needs { http.Client, std.sys.Clock } {
-    while serve_covers(orders, results) { std.time.sleep(std.time.millis(IDLE_MS)) }
+pub fn run_cover_loader(orders: std.sync.Channel<CoverOrder>, results: std.sync.Channel<FetchedCover>) needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    while load_next_cover(orders, results) { std.time.sleep(std.time.millis(IDLE_MS)) }
+}
+
+priv fn read_cover(path: str) -> flipclock.domain.Cover needs { std.sys.Fs } fails { CoverError } {
+    let bytes = try { std.sys.Fs.read_regular_bounded(path, flipclock.domain.MAX_ARTWORK_BYTES)? } catch {
+        std.sys.IoError { .. } => fail CoverError { reason: "o arquivo não pôde ser lido" }
+    }
+    usable_cover(bytes.view_of())?
+}
+
+priv fn usable_cover(bytes: [u8]) -> flipclock.domain.Cover fails { CoverError } {
+    let .Some(cover) = flipclock.domain.cover_from_bytes(bytes) else {
+        fail CoverError { reason: "o conteúdo não é uma imagem utilizável" }
+    }
+    move cover
 }
 
 pub fn cover_client_config() -> http.ClientFetchConfig {
@@ -86,10 +99,7 @@ pub fn download_cover(url: str) -> flipclock.domain.Cover needs { http.Client, s
         http.ClientError.Request { kind } => fail CoverError { reason: request_refusal(kind) }
         http.ClientError.Response { status, kind } => fail CoverError { reason: response_refusal(status, kind) }
     }
-    let .Some(cover) = flipclock.domain.cover_from_bytes(response.bytes()) else {
-        fail CoverError { reason: "o conteúdo não é uma imagem utilizável" }
-    }
-    move cover
+    usable_cover(response.bytes())?
 }
 
 priv fn request_refusal(kind: http.RequestError) -> str {
