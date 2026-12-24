@@ -1,0 +1,60 @@
+namespace flipclock.domain
+
+priv fn close(a: f32, b: f32) -> bool {
+    a - b < 0.01 && b - a < 0.01
+}
+
+priv fn total(heights: Vec<flipclock.domain.Strip>) -> f32 {
+    let sum: f32 = 0.0
+    for strip in heights { sum += strip.height }
+    sum
+}
+
+test "the old upper half falls first, then the new lower half drops into place" {
+    let start = leaf_at(0.0)
+    assert start.upper && close(start.theta, 0.0)
+
+    let quarter = leaf_at(0.25)
+    assert quarter.upper && close(quarter.theta, std.f32.PI / 4.0)
+
+    let middle = leaf_at(0.5)
+    assert !middle.upper && close(middle.theta, std.f32.PI / 2.0)
+
+    let end = leaf_at(1.0)
+    assert !end.upper && close(end.theta, 0.0)
+}
+
+test "the strips of a half cover all its pixel rows at any size" {
+    let sizes: [u64; 4] = [32, 68, 85, 204]
+    for half_px in sizes {
+        let rows = strip_rows(half_px)
+        assert rows.len() == STRIPS + 1
+        assert rows[0] == 0
+        assert rows[STRIPS] == half_px
+        for i in 0..STRIPS { assert rows[i] < rows[i + 1] }
+    }
+}
+
+test "a flat leaf covers exactly its half of the card" {
+    let upper = leaf_strips(96.0, 68.0, strip_rows(136), true, 0.0)
+    assert close(upper.lead, 0.0)
+    assert close(total(upper.strips), 68.0)
+    assert close(upper.strips[0].width, 96.0)
+
+    let lower = leaf_strips(96.0, 68.0, strip_rows(136), false, 0.0)
+    assert close(lower.lead, 68.0)
+    assert close(total(lower.strips), 68.0)
+}
+
+test "a tilted leaf is foreshortened and widens away from the hinge as in a 700pt perspective" {
+    let third = std.f32.PI / 3.0
+    let upper = leaf_strips(96.0, 68.0, strip_rows(136), true, third)
+    assert close(total(upper.strips), 37.12)
+    assert close(upper.lead, 68.0 - 37.12)
+    assert upper.strips[0].width > 104.0 && upper.strips[0].width < 105.0
+    assert upper.strips[STRIPS - 1].width < 97.0
+
+    let lower = leaf_strips(96.0, 68.0, strip_rows(136), false, third)
+    assert close(lower.lead, 68.0)
+    assert lower.strips[STRIPS - 1].width > lower.strips[0].width
+}

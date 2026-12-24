@@ -45,8 +45,20 @@ O `pkg/ui` não alterna a tela cheia de uma superfície layer-shell. O relógio 
 
 O `pkg/ui` não informa se a janela está em tela cheia. No modo janela, se a tela cheia for encerrada ou iniciada por um atalho do compositor, o próximo Esc pode reentrar em tela cheia; F11 continua alternando.
 
+### O flip é desenhado com imagens em tiras
+
+O `pkg/ui` não gira nem distorce nós. Cada meia folha que cai é cortada em 17 tiras horizontais, desenhadas como imagens de larguras e alturas diferentes para imitar a perspectiva de 700 px. As laterais inclinadas são, na verdade, pequenos degraus. A sombra externa do cartão, a borda interna de 1 px, a sombra da folha que cai e o sombreado suave junto à dobra da versão em Rust não foram reproduzidos.
+
+Os dígitos são rasterizados pelo próprio `pkg/ui` numa janela sem tela, na escala do monitor, e lidos de volta com `read_pixels`. Na primeira passagem o texto saiu numa fonte diferente da registrada; renderizar cada dígito duas vezes resolveu. A causa não foi investigada.
+
+O `pkg/ui` aceita no máximo 256 imagens. Por isso só as folhas em movimento têm tiras carregadas: 20 imagens por tamanho de cartão mais 102 de tiras.
+
+Se as texturas não puderem ser preparadas, os dígitos são mostrados como texto, sem animação.
+
+### A preferência por menos movimento é lida só na abertura
+
+O `pkg/ui` não a detecta no Linux. O app consulta o portal de configurações do desktop com `busctl`, uma vez ao abrir: `org.gnome.desktop.a11y.interface reduced-motion` igual a `reduce`, ou `org.gnome.desktop.interface enable-animations` falso, desligam o flip. Uma mudança com o app aberto só vale depois de reiniciar. Sem `busctl` ou sem portal, o relógio anima. Não foi verificado se alguma configuração do COSMIC altera esses valores.
+
 ## A verificar
 
-- Detectar a preferência por menos movimento.
 - Região de entrada do layer-shell.
-- Aparência do flip.

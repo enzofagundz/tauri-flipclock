@@ -1,0 +1,38 @@
+namespace flipclock.app
+
+pub const MAIN_FACE: flipclock.domain.CardFace = flipclock.domain.CardFace { width: 96.0, height: 136.0, digit_pt: 82.0, radius: 6.0 }
+
+priv const MAIN_POSITIONS: u64 = 4
+pub const POSITIONS: u64 = 6
+
+@derive(Copy, Eq)
+pub struct Half {
+    pub digit: u64
+    pub upper: bool
+}
+
+@derive(Copy, Eq)
+pub struct Wanted {
+    pub position: u64
+    pub half: flipclock.app.Half
+}
+
+pub struct FaceArt {
+    pub face: flipclock.domain.CardFace
+    pub rows: Vec<u64>
+    pub halves: Vec<ui.ImageId>
+}
+
+pub struct Art {
+    pub faces: Vec<flipclock.app.FaceArt> = []
+    pub strips: Vec<ui.ImageId> = []
+    pub loaded: Vec<Option<flipclock.app.Half>> = []
+}
+
+pub fn face_index(position: u64) -> u64 {
+    if position < MAIN_POSITIONS { 0 } else { 1 }
+}
+
+pub fn half_index(half: flipclock.app.Half) -> u64 {
+    half.digit * 2 + if half.upper { 0 } else { 1 }
+}

@@ -15,3 +15,7 @@ pub fn Reading.at(moment: std.time.DateTime) -> flipclock.domain.Reading {
 priv fn two_digits(n: u8) -> str {
     if n < 10 { "0$n" } else { "$n" }
 }
+
+pub fn Reading.digits(r: flipclock.domain.Reading) -> str {
+    "${r.hour}${r.minute}"
+}

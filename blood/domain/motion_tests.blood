@@ -1,0 +1,11 @@
+namespace flipclock.domain
+
+test "the portal reports a preference for less motion" {
+    assert portal_prefers_reduced_motion("v v s \"reduce\"\n", "v v b true\n")
+    assert portal_prefers_reduced_motion("v v s \"no-preference\"\n", "v v b false\n")
+}
+
+test "without that preference, or without a portal answer, the clock animates" {
+    assert !portal_prefers_reduced_motion("v v s \"no-preference\"\n", "v v b true\n")
+    assert !portal_prefers_reduced_motion("", "")
+}

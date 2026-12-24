@@ -1,0 +1,156 @@
+namespace flipclock
+
+priv const PORTAL: str = "org.freedesktop.portal.Desktop"
+priv const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+priv const PORTAL_SETTINGS: str = "org.freedesktop.portal.Settings"
+priv const PORTAL_TIMEOUT_NS: u64 = 1000000000
+
+struct FaceCards {
+    width_px: u64
+    rows: u64
+    pixels: Vec<Vec<u8>>
+}
+
+struct Textures {
+    scale: f32 = 0.0
+    wanted: Vec<flipclock.domain.CardFace> = []
+    faces: Vec<flipclock.FaceCards> = []
+}
+
+@derive(Copy)
+priv struct Mask {
+    digit: u64
+    point: f32
+}
+
+priv fn mask_draw(m: Mask, mut v: ui.View<flipclock.app.Msg>) {
+    let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    let white = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffffff, 1.0))
+        font: ui.Font.aligned(m.point, ui.FACE_USER, .Center)
+    })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: black }) { mut v =>
+        v.text("digit", "${m.digit}", white)
+    }
+}
+
+priv fn glyph_coverage(font: str, w: u64, h: u64, point: f32) -> Option<Vec<Vec<u8>>> needs { ui.WindowHost } {
+    let width = w.to_f32()
+    let height = h.to_f32()
+    let sh = ui.Window.open(width, height, "flipclock", ui.tokens.Theme.Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return .None }
+    defer sh.close()
+    if !sh.font(ui.FACE_USER, font, 0) { return .None }
+    let bytes = w * h * 4
+    let pixels: Vec<u8> = []
+    for _i in 0..bytes { pixels.push(0) }
+    let digits: Vec<Vec<u8>> = []
+    for digit in 0..10 {
+        let scene = ui.Scene.open<flipclock.app.Msg>(64, width, height)
+        for _pass in 0..2 {
+            let kind = scene.step_host_with(Mask { digit, point }, mut sh, mask_draw)
+            let _ = sh.present_offscreen(mut scene, kind, false)
+            scene.invalidate()
+        }
+        if sh.read_pixels(mut pixels.items.slice_mut(0, bytes)) != bytes { return .None }
+        let coverage: Vec<u8> = []
+        for i in 0..w * h { coverage.push(pixels[i * 4 + 1]) }
+        digits.push(move coverage)
+    }
+    .Some(move digits)
+}
+
+priv fn face_cards(font: str, face: flipclock.domain.CardFace, scale: f32) -> Option<flipclock.FaceCards> needs { ui.WindowHost } {
+    let w = (face.width * scale + 0.5).to_u64()
+    let rows = (face.height / 2.0 * scale + 0.5).to_u64()
+    let h = rows * 2
+    let .Some(coverage) = glyph_coverage(font, w, h, face.digit_pt * scale) else { return .None }
+    let pixels: Vec<Vec<u8>> = []
+    for digit in coverage {
+        pixels.push(flipclock.domain.card_pixels(digit.view_of(), w, h, face.radius * scale, scale))
+    }
+    .Some(flipclock.FaceCards { width_px: w, rows, pixels })
+}
+
+fn device_scale(sh: ui.Window) -> f32 needs { ui.WindowHost } {
+    if sh.window_display() is .Some(display) && display.scale > 0.0 { display.scale } else { 2.0 }
+}
+
+fn load_textures(mut sh: ui.Window, mut textures: flipclock.Textures, mut art: flipclock.app.Art, font: str, faces: Vec<flipclock.domain.CardFace>, scale: f32) -> bool needs { ui.WindowHost } {
+    let cards: Vec<flipclock.FaceCards> = []
+    for face in faces {
+        let .Some(built) = face_cards(font, face, scale) else { return false }
+        cards.push(move built)
+    }
+
+    let uploaded: Vec<flipclock.app.FaceArt> = []
+    for i in 0..cards.len() {
+        let ids: Vec<ui.ImageId> = []
+        let half_bytes = cards[i].width_px * cards[i].rows * 4
+        for digit in 0..10 {
+            for half in 0..2 {
+                let previous = if art.faces.get_view(i) is .Some(old) { old.halves[ids.len()] } else { ui.ImageId.none() }
+                let from = half * half_bytes
+                ids.push(sh.replace_image(previous, cards[i].pixels[digit].view_of()[from..from + half_bytes], cards[i].width_px, cards[i].rows))
+            }
+        }
+        uploaded.push(flipclock.app.FaceArt { face: faces[i], rows: flipclock.domain.strip_rows(cards[i].rows), halves: move ids })
+    }
+    art.faces = move uploaded
+
+    while art.strips.len() < flipclock.app.POSITIONS * flipclock.domain.STRIPS { art.strips.push(ui.ImageId.none()) }
+    let loaded: Vec<Option<flipclock.app.Half>> = []
+    for _i in 0..flipclock.app.POSITIONS { loaded.push(.None) }
+    art.loaded = move loaded
+
+    textures.faces = move cards
+    textures.scale = scale
+    textures.wanted = faces.clone()
+    true
+}
+
+fn load_strips(mut sh: ui.Window, textures: flipclock.Textures, mut art: flipclock.app.Art, wanted: Vec<flipclock.app.Wanted>) -> bool needs { ui.WindowHost } {
+    let changed = false
+    for want in wanted {
+        if art.loaded[want.position] == .Some(want.half) { continue }
+        let index = flipclock.app.face_index(want.position)
+        if index >= textures.faces.len() { continue }
+        let width = textures.faces[index].width_px
+        let rows = art.faces[index].rows.clone()
+        let start = if want.half.upper { 0 } else { textures.faces[index].rows }
+        for i in 0..flipclock.domain.STRIPS {
+            let top = rows[i]
+            let bottom = rows[i + 1]
+            let slot = want.position * flipclock.domain.STRIPS + i
+            let from = (start + top) * width * 4
+            let to = (start + bottom) * width * 4
+            art.strips[slot] = sh.replace_image(art.strips[slot], textures.faces[index].pixels[want.half.digit].view_of()[from..to], width, bottom - top)
+        }
+        art.loaded[want.position] = .Some(want.half)
+        changed = true
+    }
+    changed
+}
+
+fn reduced_motion() -> bool needs { std.sys.Process, std.sys.Stdio } {
+    flipclock.domain.portal_prefers_reduced_motion(
+        portal_setting("org.gnome.desktop.a11y.interface", "reduced-motion"),
+        portal_setting("org.gnome.desktop.interface", "enable-animations"),
+    )
+}
+
+priv fn portal_setting(namespace_name: str, key: str) -> str needs { std.sys.Process, std.sys.Stdio } {
+    let command = std.sys.command("busctl")
+    let args: [str; 9] = ["--user", "call", PORTAL, PORTAL_PATH, PORTAL_SETTINGS, "Read", "ss", namespace_name.clone(), key.clone()]
+    for arg in args { command.args.push(arg.clone()) }
+    command.timeout_ns = PORTAL_TIMEOUT_NS
+    try { std.sys.Process.run(command)?.stdout.clone() } catch {
+        std.sys.IoError { .. } => unreadable(key),
+        std.sys.Nonzero { .. } => unreadable(key),
+    }
+}
+
+priv fn unreadable(key: str) -> str needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("flipclock: não foi possível ler a preferência $key, mantendo a animação")
+    ""
+}
