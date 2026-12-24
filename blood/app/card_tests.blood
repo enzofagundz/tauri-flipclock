@@ -19,7 +19,7 @@ priv fn tell(reports: std.sync.Channel<flipclock.domain.PlayersReport>, move rep
 priv fn orders_sent(orders: std.sync.Channel<ReaderOrder>) -> str {
     let sent: Vec<str> = []
     while orders.try_recv() is .Ok(order) {
-        sent.push(match order { .Listen(on) => "listen $on", .Stop => "stop" })
+        sent.push(match order { .Listen(on) => "listen $on", .Stop => "stop", .Press(player, _) => "press $player" })
     }
     std.text.join(sent, ", ")
 }

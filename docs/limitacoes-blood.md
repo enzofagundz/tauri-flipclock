@@ -81,6 +81,12 @@ O `pkg/ui` não a detecta no Linux. O app consulta o portal de configurações d
 
 O `View.text` do `pkg/ui` só quebra linha. O card corta cada linha por uma estimativa da largura dos caracteres e acrescenta "…", então o corte pode sobrar ou, em textos com letras muito largas, passar para uma segunda linha. O espaçamento entre letras do rótulo, o peso Regular da linha de artista e álbum e a borda de 1 px do card também não foram reproduzidos.
 
+### Os controles do Now Playing são desenhados com triângulos
+
+Os ícones de faixa anterior, tocar, pausar e próxima faixa são triângulos num canvas, sem antialiasing.
+
+A posição é consultada relendo os Players a cada 1 s, e não só o selecionado como na versão em Rust.
+
 ### O download de capas remotas tem restrições
 
 O cliente HTTP e o TLS do Blood são pre-alpha e não auditados. Ele só fala TLS 1.3 e só conecta por IPv4: uma capa servida apenas em TLS 1.2 ou IPv6 fica no espaço reservado. Endereços locais e privados são recusados de propósito, então a capa de um servidor de mídia na rede local não carrega. `HTTP_PROXY` e `SSL_CERT_FILE` são ignorados.

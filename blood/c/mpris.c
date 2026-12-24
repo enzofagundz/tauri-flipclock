@@ -196,6 +196,22 @@ int64_t flipclock_bus_properties(uint64_t handle, const uint8_t *name, size_t na
     return (int64_t)writer.length;
 }
 
+int32_t flipclock_bus_call(uint64_t handle, const uint8_t *name, size_t name_length,
+                           const uint8_t *member, size_t member_length) {
+    DBusConnection *bus = (DBusConnection *)(uintptr_t)handle;
+    char player[NAME_CAPACITY];
+    char command[NAME_CAPACITY];
+    if (!copy_name(player, name, name_length) || !copy_name(command, member, member_length)) return -1;
+    if (!dbus_validate_bus_name(player, NULL) || !dbus_validate_member(command, NULL)) return -1;
+    DBusMessage *request = dbus_message_new_method_call(
+        player, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", command);
+    if (!request) return -1;
+    DBusMessage *reply = call(bus, request);
+    if (!reply) return -1;
+    dbus_message_unref(reply);
+    return 0;
+}
+
 static int drain(DBusConnection *bus) {
     int changed = 0;
     DBusMessage *message;

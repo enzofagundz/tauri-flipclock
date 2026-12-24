@@ -8,6 +8,7 @@ priv shareable extern service Libdbus {
     fn names(bus: u64, mut out: [u8]) -> i64 = "flipclock_bus_names";
     fn properties(bus: u64, name: [u8], interface: [u8], mut out: [u8]) -> i64 = "flipclock_bus_properties";
     fn wait(bus: u64, millis: u64) -> i32 = "flipclock_bus_wait";
+    fn call(bus: u64, name: [u8], member: [u8]) -> i32 = "flipclock_bus_call";
 }
 
 pub layer flipclock.app.SessionBus.Libdbus: flipclock.app.SessionBus needs { flipclock.Libdbus } {
@@ -47,6 +48,10 @@ pub layer flipclock.app.SessionBus.Libdbus: flipclock.app.SessionBus needs { fli
             0 => .Quiet
             _ => .Lost
         }
+    }
+
+    fn call(bus: u64, name: str, member: str) -> bool {
+        Libdbus.call(bus, std.bytes.of_str(name).view_of(), std.bytes.of_str(member).view_of()) == 0
     }
 }
 

@@ -3,6 +3,7 @@ namespace flipclock.app
 pub service Players default Players.Silent {
     fn follow(listening: bool);
     fn latest() -> Option<flipclock.domain.PlayersReport>;
+    fn press(player: str, transport: flipclock.domain.Transport);
 }
 
 pub layer Players.Silent: Players {
@@ -11,6 +12,8 @@ pub layer Players.Silent: Players {
     fn latest() -> Option<flipclock.domain.PlayersReport> {
         .None
     }
+
+    fn press(player: str, transport: flipclock.domain.Transport) {}
 }
 
 pub layer Players.Link(reports: view std.sync.Channel<flipclock.domain.PlayersReport>, orders: view std.sync.Channel<ReaderOrder>): Players {
@@ -25,6 +28,10 @@ pub layer Players.Link(reports: view std.sync.Channel<flipclock.domain.PlayersRe
             .Err(_) => .None
         }
     }
+
+    fn press(player: str, transport: flipclock.domain.Transport) {
+        let _ = orders.try_send(.Press(player.clone(), transport))
+    }
 }
 
 pub fn hear_players(mut w: ui.Scene<Msg>, mut s: State) needs { Players, std.sys.Stdio } {
@@ -35,6 +42,8 @@ pub fn hear_players(mut w: ui.Scene<Msg>, mut s: State) needs { Players, std.sys
         if !wanted { ui.dispatch_with(mut w, mut s, .Silenced, draw, on) }
     }
     if !wanted { return }
+    for press in s.presses { Players.press(press.0, press.1) }
+    s.presses = []
     while Players.latest() is .Some(report) {
         for failure in report.failures {
             if !s.failures.contains(failure) { std.sys.Stdio.eprintln("flipclock: $failure") }

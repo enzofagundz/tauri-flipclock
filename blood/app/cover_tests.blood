@@ -25,7 +25,7 @@ priv fn art_shade(s: State) -> i64 {
 }
 
 priv fn art_box() -> ui.Id {
-    ui.key("root").child("face").child("below").child("now-playing").child("cover")
+    ui.key("root").child("face").child("below").child("now-playing").child("body").child("cover")
 }
 
 priv fn hear(mut w: ui.Scene<Msg>, mut s: State, reports: std.sync.Channel<flipclock.domain.PlayersReport>, move report: flipclock.domain.PlayersReport) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, SettingsStore, Players, Covers } fails { std.sys.IoError } {

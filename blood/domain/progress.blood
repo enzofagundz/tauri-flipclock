@@ -1,0 +1,50 @@
+namespace flipclock.domain
+
+@derive(Copy, Eq)
+pub struct Progress {
+    pub elapsed_ms: u64
+    pub duration_ms: u64
+}
+
+@derive(Copy, Eq)
+pub struct Capabilities {
+    pub toggle: bool = false
+    pub previous: bool = false
+    pub next: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Transport {
+    Previous
+    PlayPause
+    Next
+}
+
+pub fn Transport.member(t: Transport) -> str {
+    match t {
+        .Previous => "Previous"
+        .PlayPause => "PlayPause"
+        .Next => "Next"
+    }
+}
+
+pub fn Capabilities.allows(c: Capabilities, transport: Transport) -> bool {
+    match transport {
+        .Previous => c.previous
+        .PlayPause => c.toggle
+        .Next => c.next
+    }
+}
+
+pub fn format_timestamp(millis: u64) -> str {
+    let total = millis / 1_000
+    let hours = total / 3_600
+    let minutes = (total / 60) % 60
+    let seconds = two_places(total % 60)
+    if hours > 0 { return "$hours:${two_places(minutes)}:$seconds" }
+    "$minutes:$seconds"
+}
+
+priv fn two_places(value: u64) -> str {
+    if value < 10 { "0$value" } else { "$value" }
+}

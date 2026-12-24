@@ -71,6 +71,9 @@ pub struct PlayerSnapshot {
     pub identity: str = ""
     pub status: PlaybackStatus = .Stopped
     pub track: Track = Track {}
+    pub position_ms: Option<u64> = .None
+    pub duration_ms: Option<u64> = .None
+    pub can: Capabilities = Capabilities {}
 }
 
 @derive(Eq)
@@ -89,11 +92,14 @@ pub struct NowPlaying {
     pub album: str
     pub art_url: str
     pub playing: bool
+    pub can: Capabilities = Capabilities {}
+    pub progress: Option<Progress> = .None
 }
 
 priv struct Entry {
     heard: PlayerSnapshot
     activity: u64
+    advancing: bool = false
 }
 
 pub struct NowPlayingState {
@@ -121,15 +127,45 @@ pub fn NowPlayingState.hear(mut s: NowPlayingState, report: PlayersReport) {
 priv fn NowPlayingState.take_in(mut s: NowPlayingState, heard: PlayerSnapshot) {
     for i in 0..s.entries.len() {
         if s.entries[i].heard.bus_name == heard.bus_name {
+            s.entries[i].observe(heard)
             if s.entries[i].heard != heard {
-                s.clock += 1
-                s.entries[i] = Entry { heard: heard.clone(), activity: s.clock }
+                if !same_but_position(s.entries[i].heard, heard) {
+                    s.clock += 1
+                    s.entries[i].activity = s.clock
+                }
+                let position_ms = if heard.position_ms is .Some(_) { heard.position_ms } else { s.entries[i].heard.position_ms }
+                s.entries[i].heard = PlayerSnapshot { position_ms, ..heard.clone() }
             }
             return
         }
     }
     s.clock += 1
     s.entries.push(Entry { heard: heard.clone(), activity: s.clock })
+}
+
+priv fn Entry.observe(mut e: Entry, heard: PlayerSnapshot) {
+    if !same_song(e.heard.track, heard.track) {
+        e.advancing = false
+        e.heard.position_ms = .None
+    } else if e.heard.position_ms is .Some(before) && heard.position_ms is .Some(after) && after > before {
+        e.advancing = true
+    }
+}
+
+priv fn same_song(known: Track, heard: Track) -> bool {
+    known.title == heard.title && known.artist == heard.artist && known.album == heard.album
+}
+
+priv fn same_but_position(known: PlayerSnapshot, heard: PlayerSnapshot) -> bool {
+    PlayerSnapshot { position_ms: heard.position_ms, ..known.clone() } == heard
+}
+
+priv fn Entry.progress(e: Entry) -> Option<Progress> {
+    if !e.advancing { return .None }
+    let .Some(duration_ms) = e.heard.duration_ms else { return .None }
+    let .Some(position_ms) = e.heard.position_ms else { return .None }
+    if duration_ms == 0 { return .None }
+    .Some(Progress { elapsed_ms: std.num.min(position_ms, duration_ms), duration_ms })
 }
 
 pub fn NowPlayingState.current(s: NowPlayingState) -> Option<NowPlaying> {
@@ -149,6 +185,8 @@ pub fn NowPlayingState.current(s: NowPlayingState) -> Option<NowPlaying> {
             album: heard.track.album.clone()
             art_url: heard.track.art_url.clone()
             playing: heard.status == .Playing
+            can: heard.can
+            progress: s.entries[i].progress()
         })
     }
     .None
@@ -166,6 +204,12 @@ pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSna
     let art_url = ""
     let status: PlaybackStatus = .Stopped
     let artists: Vec<str> = []
+    let position_ms: Option<u64> = .None
+    let duration_ms: Option<u64> = .None
+    let can_play = false
+    let can_pause = false
+    let previous = false
+    let next = false
     let fields = wire_fields(properties)
     for i in 0..fields.len() / 2 {
         let value = fields[2 * i + 1].clone()
@@ -174,6 +218,12 @@ pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSna
             "xesam:title" => title = move value
             "xesam:artist" => artists.push(move value)
             "xesam:album" => album = move value
+            "Position" => position_ms = micros_as_millis(value)
+            "mpris:length" => duration_ms = micros_as_millis(value)
+            "CanPlay" => can_play = value == "1"
+            "CanPause" => can_pause = value == "1"
+            "CanGoPrevious" => previous = value == "1"
+            "CanGoNext" => next = value == "1"
             "mpris:artUrl" => art_url = move value
             _ => {}
         }
@@ -183,8 +233,16 @@ pub fn player_snapshot(bus_name: str, properties: [u8], root: [u8]) -> PlayerSna
     for i in 0..about.len() / 2 {
         if about[2 * i] == "Identity" { identity = one_line(about[2 * i + 1]) }
     }
+    let can = Capabilities { toggle: can_play || can_pause, previous, next }
     let track = Track { art_url, ..Track.from_raw(title, artists, album) }
-    PlayerSnapshot { bus_name: bus_name.clone(), identity, status, track }
+    PlayerSnapshot { bus_name: bus_name.clone(), identity, status, track, position_ms, duration_ms, can }
+}
+
+priv fn micros_as_millis(value: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(value)? / 1_000) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
 }
 
 priv fn playback_status(value: str) -> PlaybackStatus {
