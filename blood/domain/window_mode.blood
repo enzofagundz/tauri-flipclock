@@ -1,0 +1,33 @@
+namespace flipclock.domain
+
+@derive(Copy, Eq, Show)
+pub enum WindowMode { Pinned, Windowed }
+
+@derive(Copy)
+pub struct WindowRequest {
+    pub pinned: bool
+    pub forced_windowed: bool
+}
+
+pub fn WindowRequest.to_open(r: flipclock.domain.WindowRequest) -> flipclock.domain.WindowMode {
+    if r.pinned && !r.forced_windowed { .Pinned } else { .Windowed }
+}
+
+@derive(Copy, Eq)
+pub struct WindowChoice {
+    pub mode: flipclock.domain.WindowMode
+    pub pinned_unavailable: bool
+}
+
+pub fn WindowRequest.settle(r: flipclock.domain.WindowRequest, layer_surface: bool) -> flipclock.domain.WindowChoice {
+    let tried_pinned = r.to_open() == .Pinned
+    let mode: flipclock.domain.WindowMode = if tried_pinned && layer_surface { .Pinned } else { .Windowed }
+    flipclock.domain.WindowChoice {
+        mode
+        pinned_unavailable: r.forced_windowed || (tried_pinned && !layer_surface)
+    }
+}
+
+pub fn forced_windowed(flag: Option<str>) -> bool {
+    flag is .Some(value) && value == "1"
+}

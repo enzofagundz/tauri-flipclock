@@ -21,3 +21,99 @@ test "a tick shows the local time as HH:MM and follows the minute rollover" {
         assert screen_text(mut w, state) == "09:08"
     }
 }
+
+priv fn frame(mut w: ui.Scene<Msg>, state: State, mut sh: ui.FakeShell) {
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut state: State, mut sh: ui.FakeShell, key: ui.KeyIn) {
+    frame(mut w, state, mut sh)
+    w.input_with(mut state, .Key { key, mods: ui.Mods {} }, draw, on)
+    frame(mut w, state, mut sh)
+}
+
+test "in windowed mode F11 enters and leaves fullscreen on the same window" {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    let sh = ui.FakeShell {}
+    let state = State { home: .Windowed }
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    assert sh.fullscreens == 1
+    assert state.window_mode() == .Windowed
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    assert sh.fullscreens == 2
+    assert state.window_mode() == .Windowed
+}
+
+priv const PINNED: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Pinned, pinned_unavailable: false }
+priv const WINDOWED: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: false }
+priv const NO_LAYER_SHELL: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: true }
+
+priv fn open(mut state: State, mut sh: ui.FakeShell, choice: flipclock.domain.WindowChoice) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    ui.dispatch_with(mut w, mut state, .Opened(choice), draw, on)
+    frame(mut w, state, mut sh)
+    w
+}
+
+test "Escape leaves fullscreen and does nothing outside it" {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    let sh = ui.FakeShell {}
+    let state = State { home: .Windowed }
+
+    press(mut w, mut state, mut sh, .Escape)
+    assert sh.fullscreens == 0
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    press(mut w, mut state, mut sh, .Escape)
+    assert sh.fullscreens == 2
+    assert !state.fullscreen
+}
+
+test "in pinned mode F11 swaps the pinned surface for a fullscreen window and F11 or Escape swaps back" {
+    let sh = ui.FakeShell {}
+    let state = State {}
+
+    for leave in [ui.KeyIn.F { n: 11 }, ui.KeyIn.Escape] {
+        let pinned = open(mut state, mut sh, PINNED)
+        let before = sh.fullscreens
+        press(mut pinned, mut state, mut sh, .F { n: 11 })
+        assert state.window_mode() == .Windowed
+        assert sh.fullscreens == before
+
+        let full = open(mut state, mut sh, WINDOWED)
+        assert sh.fullscreens == before + 1
+        press(mut full, mut state, mut sh, leave)
+        assert state.window_mode() == .Pinned
+        assert sh.fullscreens == before + 1
+    }
+}
+
+test "losing layer-shell on reopen leaves the clock in windowed mode and reports it" {
+    let sh = ui.FakeShell {}
+    let state = State {}
+
+    let _ = open(mut state, mut sh, NO_LAYER_SHELL)
+
+    assert state.window_mode() == .Windowed
+    assert state.pinned_unavailable
+    assert sh.fullscreens == 0
+}
+
+test "the clock keeps following the time across a window swap" {
+    provide { std.sys.Clock.Test } {
+        let sh = ui.FakeShell {}
+        let state = State {}
+        std.sys.Clock.Test.advance(std.time.seconds(9 * 3600 + 7 * 60 + 59))
+        let pinned = open(mut state, mut sh, PINNED)
+        turn(mut pinned, mut state)?
+        press(mut pinned, mut state, mut sh, .F { n: 11 })
+
+        let full = open(mut state, mut sh, WINDOWED)
+        assert screen_text(mut full, state) == "09:07"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        turn(mut full, mut state)?
+        assert screen_text(mut full, state) == "09:08"
+    }
+}
