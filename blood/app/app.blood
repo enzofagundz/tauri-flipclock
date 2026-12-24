@@ -10,6 +10,8 @@ pub enum Msg {
     Frame(u64),
     Change(flipclock.domain.Settings),
     SaveFailed,
+    Heard(flipclock.domain.PlayersReport),
+    Silenced,
     ToggleFullscreen,
     LeaveFullscreen,
     OpenSettings,
@@ -36,6 +38,9 @@ pub struct State {
     pub now_ns: u64 = 0
     pub flips: Vec<flipclock.domain.Flip> = []
     pub art: flipclock.app.Art = flipclock.app.Art {}
+    pub players: flipclock.domain.NowPlayingState = flipclock.domain.NowPlayingState.new()
+    pub failures: Vec<str> = []
+    pub following: bool = false
 }
 
 @derive(Copy, Eq)
@@ -139,6 +144,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.restart_needed = false
             s.save_failed = true
         }
+        .Heard(report) => {
+            s.players.hear(report)
+            s.failures = report.failures.clone()
+        }
+        .Silenced => {
+            s.players = flipclock.domain.NowPlayingState.new()
+            s.failures = []
+        }
         .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
         .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
         .OpenSettings => {
@@ -186,7 +199,7 @@ priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
     if s.home == .Windowed { cmds.fullscreen() }
 }
 
-pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore, Players } fails { std.sys.IoError } {
     if s.save_requested {
         s.save_requested = false
         try { SettingsStore.save(s.settings)? } catch {
@@ -196,6 +209,7 @@ pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.S
             }
         }
     }
+    hear_players(mut w, mut s)
     let wall = std.sys.Clock.wall()
     let now_ns = std.sys.Clock.now()
     let gap: Option<std.time.Duration> = if s.observed is .Some(last) { .Some(std.time.between(last, wall)) } else { .None }

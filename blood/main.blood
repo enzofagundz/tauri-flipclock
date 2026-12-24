@@ -1,13 +1,14 @@
 namespace flipclock
 
 priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
+priv const REPORT_QUEUE: u64 = 16
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
-    provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, flipclock.app.SettingsStore.File(preferences) } {
+    provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, std.tasks.PoolTasks, flipclock.app.SessionBus.Libdbus, flipclock.app.SettingsStore.File(preferences) } {
         match move flipclock.app.claim(std.sys.Env.var("XDG_RUNTIME_DIR")) {
             .Primary(fd) => {
-                let status = run_reporting()
+                let status = run_listening()
                 flipclock.app.release(.Primary(move fd))
                 status
             }
@@ -15,12 +16,27 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Proc
                 std.sys.Stdio.eprintln("flipclock: já está em execução")
                 0
             }
-            .Unguarded => run_reporting()
+            .Unguarded => run_listening()
         }
     }
 }
 
-priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } {
+priv fn run_listening() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, flipclock.app.SessionBus, flipclock.app.SettingsStore } {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(REPORT_QUEUE)
+    let orders = std.sync.Channel<flipclock.app.ReaderOrder>.new(0)
+    let status: u8 = 0
+    scope {
+        let reader = fork { flipclock.app.run_reader(reports, orders) }
+        provide { flipclock.app.Players.Link(reports, orders) } { status = run_reporting() }
+        let _ = orders.try_send(.Stop)
+        std.tasks.Task.join_ok(move reader)
+    }
+    std.sync.Channel.release(move reports)
+    std.sync.Channel.release(move orders)
+    status
+}
+
+priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore, flipclock.app.Players } {
     try { run()? } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
@@ -29,7 +45,7 @@ priv fn run_reporting() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clo
     }
 }
 
-priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore } fails { std.sys.IoError } {
+priv fn run() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, flipclock.app.SettingsStore, flipclock.app.Players } fails { std.sys.IoError } {
     let settings = flipclock.app.SettingsStore.load()
     let state = flipclock.app.State.start(settings)
     state.reduced_motion = reduced_motion()
@@ -49,7 +65,7 @@ priv enum WindowEnd {
     Exit(u8)
 }
 
-priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore } fails { std.sys.IoError } {
+priv fn run_window(mut state: flipclock.app.State, mut textures: flipclock.Textures) -> WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players } fails { std.sys.IoError } {
     let wanted = state.window_spec()
     let w = wanted.size.width
     let h = wanted.size.height

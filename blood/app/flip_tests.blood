@@ -4,12 +4,12 @@ priv fn at(hour: i64, minute: i64, second: i64) needs { std.sys.Clock.TestContro
     std.sys.Clock.Test.advance(std.time.seconds(hour * 3600 + minute * 60 + second))
 }
 
-priv fn after(mut w: ui.Scene<Msg>, mut state: State, d: std.time.Duration) needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+priv fn after(mut w: ui.Scene<Msg>, mut state: State, d: std.time.Duration) needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Stdio, SettingsStore, Players } fails { std.sys.IoError } {
     std.sys.Clock.Test.advance(d)
     turn(mut w, mut state)?
 }
 
-priv fn started(mut state: State) -> ui.Scene<Msg> needs { std.sys.Clock, std.sys.Stdio, SettingsStore } fails { std.sys.IoError } {
+priv fn started(mut state: State) -> ui.Scene<Msg> needs { std.sys.Clock, std.sys.Stdio, SettingsStore, Players } fails { std.sys.IoError } {
     let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
     turn(mut w, mut state)?
     w
@@ -22,7 +22,7 @@ priv fn flipping(s: State) -> Vec<bool> {
 }
 
 test "the first reading shows without flips" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 59, 59)
         let state = State {}
         let _ = started(mut state)?
@@ -31,7 +31,7 @@ test "the first reading shows without flips" {
 }
 
 test "only the digits that change flip on the minute rollover" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 59)
         let state = State {}
         let w = started(mut state)?
@@ -43,7 +43,7 @@ test "only the digits that change flip on the minute rollover" {
 }
 
 test "a minute of ordinary ticks still flips the minute, not snaps it" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 0)
         let state = State {}
         let w = started(mut state)?
@@ -55,7 +55,7 @@ test "a minute of ordinary ticks still flips the minute, not snaps it" {
 }
 
 test "after a suspension of more than two seconds the values snap without flips" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 59, 59)
         let state = State {}
         let w = started(mut state)?
@@ -68,7 +68,7 @@ test "after a suspension of more than two seconds the values snap without flips"
 }
 
 test "with reduced motion the digits change without flips" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 59, 59)
         let state = State { reduced_motion: true }
         let w = started(mut state)?
@@ -81,7 +81,7 @@ test "with reduced motion the digits change without flips" {
 }
 
 test "a flip lasts 450 ms and the loop polls faster while it runs" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 59)
         let state = State {}
         let w = started(mut state)?
@@ -126,7 +126,7 @@ priv fn images(w: ui.Scene<Msg>) -> Vec<u32> {
 }
 
 test "a flip drops the old upper half and then brings down the new lower half" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 59)
         let state = textured()
         let w = started(mut state)?
@@ -152,7 +152,7 @@ test "a flip drops the old upper half and then brings down the new lower half" {
 }
 
 test "a leaf is not drawn with strips still holding another digit" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 59)
         let state = textured()
         let w = started(mut state)?
@@ -169,7 +169,7 @@ priv fn shown_seconds() -> State {
 }
 
 test "shown seconds flip each second" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 8)
         let state = shown_seconds()
         let w = started(mut state)?
@@ -180,7 +180,7 @@ test "shown seconds flip each second" {
 }
 
 test "seconds ticking while hidden do not cut a running flip short" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 59)
         let state = State {}
         let w = started(mut state)?
@@ -193,7 +193,7 @@ test "seconds ticking while hidden do not cut a running flip short" {
 }
 
 test "cards that appear with the seconds preference are set without flips" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 8)
         let state = State {}
         let w = started(mut state)?
@@ -217,7 +217,7 @@ test "textures follow the scale and include the seconds cards only when shown" {
 }
 
 test "hiding the seconds while they flip drops their leaves" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/preferencias.json"), Players.Silent } {
         at(9, 7, 0)
         let state = State { settings: flipclock.domain.Settings { show_seconds: true } }
         let w = started(mut state)?

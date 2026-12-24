@@ -1,0 +1,44 @@
+namespace flipclock.app
+
+pub service Players default Players.Silent {
+    fn follow(listening: bool);
+    fn latest() -> Option<flipclock.domain.PlayersReport>;
+}
+
+pub layer Players.Silent: Players {
+    fn follow(listening: bool) {}
+
+    fn latest() -> Option<flipclock.domain.PlayersReport> {
+        .None
+    }
+}
+
+pub layer Players.Link(reports: view std.sync.Channel<flipclock.domain.PlayersReport>, orders: view std.sync.Channel<ReaderOrder>): Players {
+    fn follow(listening: bool) {
+        while reports.try_recv() is .Ok(_) {}
+        let _ = orders.try_send(.Listen(listening))
+    }
+
+    fn latest() -> Option<flipclock.domain.PlayersReport> {
+        match reports.try_recv() {
+            .Ok(report) => .Some(move report)
+            .Err(_) => .None
+        }
+    }
+}
+
+pub fn hear_players(mut w: ui.Scene<Msg>, mut s: State) needs { Players, std.sys.Stdio } {
+    let wanted = s.settings.show_now_playing
+    if wanted != s.following {
+        s.following = wanted
+        Players.follow(wanted)
+        if !wanted { ui.dispatch_with(mut w, mut s, .Silenced, draw, on) }
+    }
+    if !wanted { return }
+    while Players.latest() is .Some(report) {
+        for failure in report.failures {
+            if !s.failures.contains(failure) { std.sys.Stdio.eprintln("flipclock: $failure") }
+        }
+        ui.dispatch_with(mut w, mut s, .Heard(move report), draw, on)
+    }
+}

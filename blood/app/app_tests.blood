@@ -14,7 +14,7 @@ priv fn advance(hours: u64, minutes: u64, seconds: u64) needs { std.sys.Clock.Te
 }
 
 test "a tick shows the local time as HH:MM and follows the minute rollover" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
         let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
         let state = State {}
         advance(9, 7, 59)
@@ -29,7 +29,7 @@ test "a tick shows the local time as HH:MM and follows the minute rollover" {
 }
 
 test "12-hour preference shows two digits and PM" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
         let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
         let state = State { settings: flipclock.domain.Settings { format_24h: false } }
         advance(13, 5, 0)
@@ -40,7 +40,7 @@ test "12-hour preference shows two digits and PM" {
 }
 
 test "seconds and date appear when preferred and the date changes at midnight" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
         let w = ui.Scene.open<Msg>(64, 632.0, 204.0)
         let state = State { settings: flipclock.domain.Settings { show_seconds: true, show_date: true } }
         advance(23, 59, 59)
@@ -55,7 +55,7 @@ test "seconds and date appear when preferred and the date changes at midnight" {
 }
 
 test "a changed preference is applied at once and saved" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
         let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
         let state = State {}
         advance(9, 7, 0)
@@ -71,7 +71,7 @@ test "a changed preference is applied at once and saved" {
 }
 
 test "a preference that cannot be saved is rolled back and the clock keeps running" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/file/preferencias.json") } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/file/preferencias.json"), Players.Silent } {
         std.sys.Fs.make_dir_all("/cfg")?
         std.sys.write_text("/cfg/file", "not a folder")?
         let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
@@ -221,7 +221,7 @@ test "losing layer-shell on reopen leaves the clock in windowed mode and reports
 }
 
 test "the clock keeps following the time across a window swap" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS) } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent } {
         let sh = ui.FakeShell {}
         let state = State {}
         std.sys.Clock.Test.advance(std.time.seconds(9 * 3600 + 7 * 60 + 59))

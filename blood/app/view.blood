@@ -56,6 +56,7 @@ priv fn clock(mut v: ui.View<Msg>, s: State) {
                 content(mut v, s, reading)
                 if reading.meridiem is .Some(meridiem) { corner(mut v, s.settings, meridiem) }
             }
+            now_playing_card(mut v, s)
         }
     }
 }

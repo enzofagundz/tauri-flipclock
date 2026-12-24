@@ -1,0 +1,50 @@
+namespace flipclock.app
+
+priv const CARD_GAP: f32 = 14.0
+priv const LABEL_PT: f32 = 10.0
+priv const META_PT: f32 = 12.0
+priv const CARD_PAD: f32 = 13.0
+
+@derive(Copy)
+priv struct CardLook {
+    width: f32
+    title_pt: f32
+}
+
+priv fn card_look(scale: flipclock.domain.Scale) -> CardLook {
+    match scale {
+        .Small => CardLook { width: 300.0, title_pt: 14.0 }
+        .Medium => CardLook { width: 340.0, title_pt: 16.0 }
+        .Large => CardLook { width: 380.0, title_pt: 18.0 }
+    }
+}
+
+priv fn now_playing_card(mut v: ui.View<Msg>, s: State) {
+    if !s.fullscreen || !s.settings.show_now_playing { return }
+    let .Some(now) = s.players.current() else { return }
+    let size = card_look(s.settings.scale)
+    let surface = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0d0d10, 1.0)), radius: 8.0 })
+    let pad = ui.Insets { left: CARD_PAD, top: 11.0, right: CARD_PAD, bottom: 9.0 }
+    v.spacer("now-playing-gap", .Fixed { pt: size.width }, .Fixed { pt: CARD_GAP })
+    v.col("now-playing", ui.Box { w: .Fixed { pt: size.width }, h: .Hug, gap: 2.0, pad, style: surface }) { mut v =>
+        let inner = size.width - 2.0 * CARD_PAD
+        line(mut v, "label", now.label, LABEL_PT, 0x8d8a83, inner)
+        line(mut v, "title", now.title, size.title_pt, 0xf3f0e7, inner)
+        let parts: Vec<str> = []
+        if !now.artist.is_empty() { parts.push(now.artist.clone()) }
+        if !now.album.is_empty() { parts.push(now.album.clone()) }
+        line(mut v, "meta", std.text.join(parts, " • "), META_PT, 0x9a968e, inner)
+    }
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, text: str, pt: f32, rgb: u32, width: f32) {
+    if text.is_empty() { return }
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(rgb, 1.0))
+        font: ui.Font.aligned(pt, ui.FACE_USER, .Left)
+    })
+    let budget = (width / (pt * 0.49)).to_u64()
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: pt * 1.3 } }) { mut v =>
+        v.text("text", flipclock.domain.fit_line(text, budget), ink)
+    }
+}

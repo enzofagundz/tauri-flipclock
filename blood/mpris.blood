@@ -1,0 +1,57 @@
+namespace flipclock
+
+priv const REPLY_LIMIT: u64 = 65536
+
+priv shareable extern service Libdbus {
+    fn open() -> u64 = "flipclock_bus_open";
+    fn close(bus: u64) = "flipclock_bus_close";
+    fn names(bus: u64, mut out: [u8]) -> i64 = "flipclock_bus_names";
+    fn properties(bus: u64, name: [u8], interface: [u8], mut out: [u8]) -> i64 = "flipclock_bus_properties";
+    fn wait(bus: u64, millis: u64) -> i32 = "flipclock_bus_wait";
+}
+
+pub layer flipclock.app.SessionBus.Libdbus: flipclock.app.SessionBus needs { flipclock.Libdbus } {
+    fn open() -> u64 {
+        Libdbus.open()
+    }
+
+    fn close(bus: u64) {
+        Libdbus.close(bus)
+    }
+
+    fn names(bus: u64) -> Option<Vec<str>> {
+        let out = reply_buffer()
+        let written = Libdbus.names(bus, mut out.items.slice_mut(0, REPLY_LIMIT))
+        if written < 0 { return .None }
+        let names: Vec<str> = []
+        let start: u64 = 0
+        for i in 0..(written.to_u64()) {
+            if out[i] != 0 { continue }
+            let name = (std.text.from_utf8_slice(out.view_of()[start..i]) ?? "").clone()
+            if !name.is_empty() { names.push(move name) }
+            start = i + 1
+        }
+        .Some(move names)
+    }
+
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>> {
+        let out = reply_buffer()
+        let written = Libdbus.properties(bus, std.bytes.of_str(name).view_of(), std.bytes.of_str(interface).view_of(), mut out.items.slice_mut(0, REPLY_LIMIT))
+        if written < 0 { return .None }
+        .Some(out.slice(0, written.to_u64()))
+    }
+
+    fn wait(bus: u64, millis: u64) -> flipclock.app.Wake {
+        match Libdbus.wait(bus, millis) {
+            1 => .Signal
+            0 => .Quiet
+            _ => .Lost
+        }
+    }
+}
+
+priv fn reply_buffer() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _i in 0..REPLY_LIMIT { out.push(0) }
+    out
+}

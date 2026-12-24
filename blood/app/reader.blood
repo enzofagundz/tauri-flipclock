@@ -1,0 +1,125 @@
+namespace flipclock.app
+
+priv const PLAYER_INTERFACE: str = "org.mpris.MediaPlayer2.Player"
+priv const ROOT_INTERFACE: str = "org.mpris.MediaPlayer2"
+priv const WAIT_MS: u64 = 250
+priv const SCAN_MS: u64 = 2000
+priv const IDLE_MS: i64 = 100
+priv const RETRY_STEPS: u64 = 20
+
+@derive(Copy, Eq)
+pub enum Wake {
+    Signal
+    Quiet
+    Lost
+}
+
+pub service SessionBus {
+    fn open() -> u64;
+    fn close(bus: u64);
+    fn names(bus: u64) -> Option<Vec<str>>;
+    fn properties(bus: u64, name: str, interface: str) -> Option<Vec<u8>>;
+    fn wait(bus: u64, millis: u64) -> Wake;
+}
+
+@derive(Copy)
+pub enum ReaderOrder {
+    Listen(bool)
+    Stop
+}
+
+pub struct Reader {
+    priv listening: bool = false
+    priv bus: u64 = 0
+    priv quiet_ms: u64 = 0
+    priv retry_in: u64 = 0
+}
+
+pub fn Reader.listen(mut r: Reader, listening: bool) {
+    r.listening = listening
+    r.retry_in = 0
+}
+
+pub fn Reader.step(mut r: Reader) -> Option<flipclock.domain.PlayersReport> needs { SessionBus } {
+    if !r.listening {
+        r.disconnect()
+        return .None
+    }
+    if r.bus == 0 { return r.connect() }
+    match SessionBus.wait(r.bus, WAIT_MS) {
+        .Signal => .Some(r.scan())
+        .Quiet => {
+            r.quiet_ms += WAIT_MS
+            if r.quiet_ms < SCAN_MS { return .None }
+            .Some(r.scan())
+        }
+        .Lost => {
+            r.disconnect()
+            .Some(failed("a conexão com o D-Bus da sessão foi perdida"))
+        }
+    }
+}
+
+priv fn Reader.connect(mut r: Reader) -> Option<flipclock.domain.PlayersReport> needs { SessionBus } {
+    if r.retry_in > 0 {
+        r.retry_in -= 1
+        return .None
+    }
+    r.bus = SessionBus.open()
+    if r.bus == 0 {
+        r.retry_in = RETRY_STEPS
+        return .Some(failed("não foi possível conectar ao D-Bus da sessão"))
+    }
+    .Some(r.scan())
+}
+
+priv fn Reader.disconnect(mut r: Reader) needs { SessionBus } {
+    if r.bus == 0 { return }
+    SessionBus.close(r.bus)
+    r.bus = 0
+}
+
+priv fn Reader.scan(mut r: Reader) -> flipclock.domain.PlayersReport needs { SessionBus } {
+    r.quiet_ms = 0
+    let .Some(names) = SessionBus.names(r.bus) else {
+        return failed("não foi possível listar os players no D-Bus")
+    }
+    let present: Vec<str> = []
+    let players: Vec<flipclock.domain.PlayerSnapshot> = []
+    let failures: Vec<str> = []
+    for name in names {
+        if !flipclock.domain.is_browser_player(name) { continue }
+        present.push(name.clone())
+        if SessionBus.properties(r.bus, name, PLAYER_INTERFACE) is .Some(properties) {
+            let root = SessionBus.properties(r.bus, name, ROOT_INTERFACE) ?? []
+            players.push(flipclock.domain.player_snapshot(name, properties.view_of(), root.view_of()))
+        } else {
+            failures.push("não foi possível ler o player $name")
+        }
+    }
+    flipclock.domain.PlayersReport { present: .Some(move present), players, failures }
+}
+
+priv fn failed(reason: str) -> flipclock.domain.PlayersReport {
+    flipclock.domain.PlayersReport { failures: [reason.clone()] }
+}
+
+pub fn run_reader(reports: std.sync.Channel<flipclock.domain.PlayersReport>, orders: std.sync.Channel<ReaderOrder>) needs { SessionBus, std.sys.Clock } {
+    let reader = Reader {}
+    loop {
+        while orders.try_recv() is .Ok(order) {
+            match order {
+                .Listen(listening) => reader.listen(listening)
+                .Stop => {
+                    reader.listen(false)
+                    let _ = reader.step()
+                    return
+                }
+            }
+        }
+        if reader.step() is .Some(report) {
+            let _ = reports.try_send(move report)
+        }
+        if !reader.listening || reader.bus == 0 { std.time.sleep(std.time.millis(IDLE_MS)) }
+    }
+}

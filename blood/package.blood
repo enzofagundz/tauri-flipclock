@@ -6,4 +6,13 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
+    ffi: Ffi {
+        symbols: ["flipclock_*"]
+        linux: Link {
+            c_sources: ["c/mpris.c"]
+            c_flags: ["-I/usr/include/dbus-1.0"]
+            include_dirs: ["c/include"]
+            libs: ["dbus-1"]
+        }
+    }
 }
