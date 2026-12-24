@@ -1,0 +1,86 @@
+namespace flipclock.domain
+
+@derive(Copy, Eq)
+pub enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+@derive(Copy, Eq)
+pub enum Scale { Small, Medium, Large }
+
+@derive(Copy, Eq)
+pub struct Settings {
+    pub version: u32 = 1
+    pub format_24h: bool = true
+    pub show_seconds: bool = false
+    pub show_date: bool = false
+    pub pinned: bool = false
+    pub show_now_playing: bool = true
+    pub corner: flipclock.domain.Corner = .TopRight
+    pub scale: flipclock.domain.Scale = .Medium
+}
+
+pub fn Settings.from_json(text: str) -> flipclock.domain.Settings {
+    let defaults = flipclock.domain.Settings {}
+    if !Settings.is_document(text) { return move defaults }
+    let doc = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+    let version = try { doc.field("version")?.as_u64()? } catch { std.json.Bad { .. } => 0 }
+    flipclock.domain.Settings {
+        version: if version >= 1 && version <= std.u32.MAX.to_u64() { version.to_u32() } else { defaults.version },
+        format_24h: flag(doc, "format_24h", defaults.format_24h),
+        show_seconds: flag(doc, "show_seconds", defaults.show_seconds),
+        show_date: flag(doc, "show_date", defaults.show_date),
+        pinned: flag(doc, "pinned", defaults.pinned),
+        show_now_playing: flag(doc, "show_now_playing", defaults.show_now_playing),
+        corner: match word(doc, "corner") ?? "" {
+            "top_left" => .TopLeft,
+            "top_right" => .TopRight,
+            "bottom_left" => .BottomLeft,
+            "bottom_right" => .BottomRight,
+            _ => defaults.corner,
+        },
+        scale: match word(doc, "scale") ?? "" {
+            "small" => .Small,
+            "medium" => .Medium,
+            "large" => .Large,
+            _ => defaults.scale,
+        },
+    }
+}
+
+pub fn Settings.is_document(text: str) -> bool {
+    try { std.json.format_pretty(text)?.starts_with("{") } catch { std.json.Bad { .. } => false }
+}
+
+pub fn Settings.to_json(s: flipclock.domain.Settings) -> str {
+    let corner = match s.corner {
+        .TopLeft => "top_left",
+        .TopRight => "top_right",
+        .BottomLeft => "bottom_left",
+        .BottomRight => "bottom_right",
+    }
+    let scale = match s.scale {
+        .Small => "small",
+        .Medium => "medium",
+        .Large => "large",
+    }
+    """
+    {
+      "version": ${s.version},
+      "format_24h": ${s.format_24h},
+      "show_seconds": ${s.show_seconds},
+      "show_date": ${s.show_date},
+      "pinned": ${s.pinned},
+      "show_now_playing": ${s.show_now_playing},
+      "corner": "$corner",
+      "scale": "$scale"
+    }
+
+    """
+}
+
+priv fn flag(doc: std.json.Cursor, key: str, fallback: bool) -> bool {
+    try { doc.field(key)?.as_bool()? } catch { std.json.Bad { .. } => fallback }
+}
+
+priv fn word(doc: std.json.Cursor, key: str) -> Option<str> {
+    try { .Some(doc.field(key)?.as_str()?) } catch { std.json.Bad { .. } => .None }
+}

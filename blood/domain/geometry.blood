@@ -1,0 +1,38 @@
+namespace flipclock.domain
+
+pub const PADDING: f32 = 16.0
+pub const GAP: f32 = 8.0
+pub const COLON_WIDTH: f32 = 16.0
+pub const DATE_GAP: f32 = 8.0
+pub const DATE_HEIGHT: f32 = 28.0
+
+@derive(Copy, Eq)
+pub struct Size {
+    pub width: f32
+    pub height: f32
+}
+
+pub fn card_size(scale: flipclock.domain.Scale) -> flipclock.domain.Size {
+    match scale {
+        .Small => flipclock.domain.Size { width: 64.0, height: 92.0 },
+        .Medium => flipclock.domain.Size { width: 96.0, height: 136.0 },
+        .Large => flipclock.domain.Size { width: 144.0, height: 204.0 },
+    }
+}
+
+pub fn seconds_card_size(scale: flipclock.domain.Scale) -> flipclock.domain.Size {
+    match scale {
+        .Small => flipclock.domain.Size { width: 44.0, height: 64.0 },
+        .Medium => flipclock.domain.Size { width: 64.0, height: 92.0 },
+        .Large => flipclock.domain.Size { width: 96.0, height: 136.0 },
+    }
+}
+
+pub fn window_size(settings: flipclock.domain.Settings) -> flipclock.domain.Size {
+    let card = card_size(settings.scale)
+    let width = PADDING * 2.0 + card.width * 4.0 + GAP * 4.0 + COLON_WIDTH
+    let height = PADDING * 2.0 + card.height
+    let seconds = if settings.show_seconds { GAP * 3.0 + COLON_WIDTH + seconds_card_size(settings.scale).width * 2.0 } else { 0.0 }
+    let date = if settings.show_date { DATE_GAP + DATE_HEIGHT } else { 0.0 }
+    flipclock.domain.Size { width: width + seconds, height: height + date }
+}
