@@ -1,0 +1,17 @@
+namespace flipclock.domain
+
+@derive(Eq)
+pub struct Reading {
+    pub hour: str
+    pub minute: str
+}
+
+pub fn Reading.at(moment: std.time.DateTime) -> flipclock.domain.Reading {
+    let hour: u8 = moment.time.hour
+    let minute: u8 = moment.time.minute
+    flipclock.domain.Reading { hour: two_digits(hour), minute: two_digits(minute) }
+}
+
+priv fn two_digits(n: u8) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}

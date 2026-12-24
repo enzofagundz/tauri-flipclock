@@ -1,0 +1,23 @@
+namespace flipclock.app
+
+priv fn screen_text(mut w: ui.Scene<Msg>, state: State) -> str {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let drawn = w.slab.v.decl.bytes.view_of()
+    try { std.text.from_utf8_slice(drawn)?.clone() } catch { std.Malformed { .. } => "not utf-8" }
+}
+
+test "a tick shows the local time as HH:MM and follows the minute rollover" {
+    provide { std.sys.Clock.Test } {
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        let state = State {}
+        std.sys.Clock.Test.advance(std.time.seconds(9 * 3600 + 7 * 60 + 59))
+
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "09:07"
+
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "09:08"
+    }
+}

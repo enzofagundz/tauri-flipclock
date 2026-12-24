@@ -1,0 +1,48 @@
+# Flipclock em Blood
+
+Reescrita do Flipclock em Blood 0.0.22 com `pkg/ui`. A versão em Rust continua na raiz do repositório. Limitações em [`docs/limitacoes-blood.md`](../docs/limitacoes-blood.md).
+
+## Preparação
+
+1. Blood 0.0.22 em `~/.blood` (`export PATH="$HOME/.blood/bin:$PATH"`) e Clang.
+2. Pacotes de desenvolvimento de Wayland, XCB, xkbcommon, FreeType, HarfBuzz, Fontconfig e D-Bus.
+3. `wgpu-native`:
+
+```sh
+./tools/install-wgpu.sh
+```
+
+O script baixa o release oficial v29.0.1.1, confere o SHA-256 e instala em `~/.local/wgpu-native` os headers, a biblioteca estática e o wrapper `bin/wgpu-cc`. O wrapper precisa ficar em `bin/` ao lado de `include/`: é assim que o Blood aceita headers fora do pacote. Rode o script de novo depois de alterar `tools/wgpu-cc`.
+
+## Comandos
+
+Dentro de `blood/`:
+
+```sh
+export BLOOD_CC="$HOME/.local/wgpu-native/bin/wgpu-cc"
+blood test
+blood check
+blood lint main.blood app/*.blood domain/*.blood
+blood build flipclock.main --release -o flipclock
+./flipclock
+```
+
+O binário procura a fonte em `../share/flipclock/` e em `assets/`, relativos à pasta onde ele está. Gere-o dentro de `blood/`.
+
+## Organização
+
+| Pasta | Conteúdo |
+|---|---|
+| `domain/` | `flipclock.domain`: funções puras, sem serviços |
+| `app/` | `flipclock.app`: estado, mensagens, `draw`, `on` e `turn` |
+| `main.blood` | janela, fonte, serviços reais e o laço |
+
+## Laço
+
+Todo comportamento segue a mesma estrutura:
+
+- `draw` e `on` são puros. `on` só altera o estado. Para pedir um efeito (gravar configurações, reabrir a janela, comandar um Player), ele registra o pedido no estado.
+- `app.turn` é o único ponto do app que usa serviços: lê o mundo externo (relógio, Players), envia as mensagens correspondentes e executa os pedidos registrados.
+- `main` repete `turn`, `step_host_with`, `present` e `poll_inputs_with`, com espera de até 200 ms.
+
+Os testes usam um `ui.Scene` com `FakeShell`, fornecem serviços fake, chamam `turn` e conferem o texto desenhado. Teclas e cliques entram por `w.input_with`, seguidos de `turn` quando houver efeito.

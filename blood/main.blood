@@ -1,0 +1,57 @@
+namespace flipclock
+
+priv const TITLE: str = "Flipclock"
+priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
+priv const CLOCK_POLL_MS: u64 = 200
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    provide { ui.WindowHost, std.sys.Clock.Live } {
+        try { run()? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("flipclock: não foi possível ler o fuso horário local")
+                1
+            }
+        }
+    }
+}
+
+priv fn run() -> u8 needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let w = flipclock.app.WINDOW_W
+    let h = flipclock.app.WINDOW_H
+    let sh = ui.Window.open(w, h, TITLE, ui.tokens.Theme.Dark, .Standard {})
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("flipclock: não foi possível abrir a janela")
+        return 2
+    }
+    defer sh.close()
+    if !load_font(mut sh) {
+        std.sys.Stdio.eprintln("flipclock: fonte $FONT_FILE não encontrada, usando a padrão")
+    }
+
+    let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
+    let state = flipclock.app.State {}
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let open = true
+    while open {
+        flipclock.app.turn(mut scene, mut state)?
+        let kind = scene.step_host_with(state, mut sh, flipclock.app.draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+            let _ = sh.present(mut scene, kind, scene.wants_frame())
+        }
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
+            sh.poll_inputs_with(CLOCK_POLL_MS, mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
+        }
+    }
+    0
+}
+
+priv fn load_font(mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let beside = try { std.path.parent(std.sys.Fs.read_link("/proc/self/exe")?)? } catch {
+        std.sys.IoError { .. } => ".",
+        NotFound => ".",
+    }
+    let installed = std.path.join(beside, "../share/flipclock/$FONT_FILE")
+    let checkout = std.path.join(beside, "assets/$FONT_FILE")
+    sh.font(ui.FACE_USER, installed, 0) || sh.font(ui.FACE_USER, checkout, 0)
+}

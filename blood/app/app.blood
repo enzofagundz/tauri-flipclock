@@ -1,0 +1,71 @@
+namespace flipclock.app
+
+pub const WINDOW_W: f32 = 464.0
+pub const WINDOW_H: f32 = 168.0
+
+priv const CARD_W: f32 = 96.0
+priv const CARD_H: f32 = 136.0
+priv const COLON_W: f32 = 16.0
+priv const GAP: f32 = 8.0
+priv const DIGIT_PT: f32 = 82.0
+
+@derive(Eq)
+pub enum Msg { Read(flipclock.domain.Reading) }
+
+pub struct State {
+    pub reading: Option<flipclock.domain.Reading> = .None
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080a, 1.0)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: panel }) { mut v =>
+        if s.reading is .Some(reading) {
+            v.row("clock", ui.Box { w: .Hug, gap: GAP, align: .Center }) { mut v =>
+                pair(mut v, "hour", reading.hour)
+                colon(mut v)
+                pair(mut v, "minute", reading.minute)
+            }
+        }
+    }
+}
+
+priv fn pair(mut v: ui.View<Msg>, key: str, digits: str) {
+    v.row(key, ui.Box { w: .Hug, gap: GAP }) { mut v =>
+        card(mut v, "tens", digits[0..1])
+        card(mut v, "ones", digits[1..2])
+    }
+}
+
+priv fn card(mut v: ui.View<Msg>, key: str, digit: str) {
+    let face = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x232329, 1.0)), radius: 6.0 })
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xf3f0e7, 1.0))
+        font: ui.Font.aligned(DIGIT_PT, ui.FACE_USER, .Center)
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H }, align: .Center, justify: .Center, style: face }) { mut v =>
+        v.text("digit", digit, ink)
+    }
+}
+
+priv fn colon(mut v: ui.View<Msg>) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x7d7a73, 1.0))
+        font: ui.Font.aligned(DIGIT_PT / 2.0, ui.FACE_USER, .Center)
+    })
+    v.col("colon", ui.Box { w: .Fixed { pt: COLON_W }, h: .Fixed { pt: CARD_H }, align: .Center, justify: .Center }) { mut v =>
+        v.text("dots", ":", ink)
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Read(reading) => s.reading = .Some(move reading)
+    }
+    move cmds
+}
+
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock } fails { std.sys.IoError } {
+    let now = flipclock.domain.Reading.at(std.time.local(std.sys.Clock.wall())?)
+    if s.reading is .Some(shown) && shown == now { return }
+    ui.dispatch_with(mut w, mut s, .Read(move now), draw, on)
+}
