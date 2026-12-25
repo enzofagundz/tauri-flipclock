@@ -1,0 +1,25 @@
+Package {
+    name: "flipclock"
+    version: "0.3.0"
+    entry: "flipclock.main"
+    toolchain: "0.0.22"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+    ffi: Ffi {
+        symbols: ["flipclock_*"]
+        linux: Link {
+            c_sources: ["c/mpris.c"]
+            c_flags: ["-I/usr/include/dbus-1.0"]
+            include_dirs: ["c/include"]
+            libs: ["dbus-1"]
+        }
+    }
+}

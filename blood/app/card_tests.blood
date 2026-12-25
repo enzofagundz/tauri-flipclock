@@ -1,0 +1,162 @@
+namespace flipclock.app
+
+priv const CARD_PREFS: str = "/cfg/preferencias.json"
+priv const FIREFOX: str = "org.mpris.MediaPlayer2.firefox.instance_1"
+
+priv fn playing(move track: flipclock.domain.Track) -> flipclock.domain.PlayersReport {
+    let heard = flipclock.domain.PlayerSnapshot { bus_name: FIREFOX, identity: "Mozilla Firefox", status: .Playing, track }
+    flipclock.domain.PlayersReport { present: .Some([FIREFOX]), players: [move heard] }
+}
+
+priv fn song() -> flipclock.domain.PlayersReport {
+    playing(flipclock.domain.Track { title: "Song", artist: "Artist", album: "Album" })
+}
+
+priv fn tell(reports: std.sync.Channel<flipclock.domain.PlayersReport>, move report: flipclock.domain.PlayersReport) {
+    let _ = reports.try_send(move report)
+}
+
+priv fn orders_sent(orders: std.sync.Channel<ReaderOrder>) -> str {
+    let sent: Vec<str> = []
+    while orders.try_recv() is .Ok(order) {
+        sent.push(match order { .Listen(on) => "listen $on", .Stop => "stop", .Press(player, _) => "press $player" })
+    }
+    std.text.join(sent, ", ")
+}
+
+test "the card appears only in fullscreen and is already filled on entering it" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State {}
+        turn(mut w, mut state)?
+        tell(reports, song())
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00"
+
+        ui.dispatch_with(mut w, mut state, .ToggleFullscreen, draw, on)
+        assert screen_text(mut w, state) == "00:00FIREFOXSongArtist • Album"
+
+        ui.dispatch_with(mut w, mut state, .LeaveFullscreen, draw, on)
+        assert screen_text(mut w, state) == "00:00"
+        assert orders_sent(orders) == "listen true"
+    }
+}
+
+test "the card goes away with the last browser player" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        tell(reports, song())
+        turn(mut w, mut state)?
+        let none: Vec<str> = []
+
+        tell(reports, flipclock.domain.PlayersReport { present: .Some(none) })
+        turn(mut w, mut state)?
+
+        assert screen_text(mut w, state) == "00:00"
+    }
+}
+
+test "absent artist and album leave no separator and no line" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        tell(reports, playing(flipclock.domain.Track { title: "Song", album: "Album" }))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSongAlbum"
+
+        tell(reports, playing(flipclock.domain.Track { title: "Song" }))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSong"
+
+        tell(reports, playing(flipclock.domain.Track {}))
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOX"
+    }
+}
+
+test "turning Now Playing off stops the reader and turning it on resumes it" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        tell(reports, song())
+        turn(mut w, mut state)?
+        assert orders_sent(orders) == "listen true"
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings { show_now_playing: false }), draw, on)
+        turn(mut w, mut state)?
+        tell(reports, song())
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00"
+        assert orders_sent(orders) == "listen false"
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings {}), draw, on)
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00"
+        assert orders_sent(orders) == "listen true"
+
+        tell(reports, song())
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00FIREFOXSongArtist • Album"
+    }
+}
+
+test "a D-Bus failure is logged once and the clock keeps running" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+
+        tell(reports, flipclock.domain.PlayersReport { failures: ["sem D-Bus"] })
+        turn(mut w, mut state)?
+        tell(reports, flipclock.domain.PlayersReport { failures: ["sem D-Bus"] })
+        turn(mut w, mut state)?
+
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "flipclock: sem D-Bus\n"
+        assert screen_text(mut w, state) == "00:00"
+    }
+}
+
+test "the card does not move the clock off center" {
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(0)
+    defer std.sync.Channel.release(move reports)
+    let orders = std.sync.Channel<ReaderOrder>.new(0)
+    defer std.sync.Channel.release(move orders)
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(CARD_PREFS), Players.Link(reports, orders), Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 1280.0, 720.0)
+        let state = State { fullscreen: true }
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+        let alone = rect(w, menu_button())
+
+        tell(reports, song())
+        turn(mut w, mut state)?
+        let _ = screen_text(mut w, state)
+
+        assert rect(w, menu_button()) == alone
+    }
+}

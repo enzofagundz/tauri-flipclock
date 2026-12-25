@@ -1,0 +1,73 @@
+namespace flipclock.app
+
+priv fn chmod(mode: str, path: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("chmod")
+    cmd.args = [mode.clone(), path.clone()]
+    std.sys.run_bytes(cmd, 1024)?.status == std.sys.Exit.Code { code: 0 }
+}
+
+test "the preferences file is not the one the Rust version writes" {
+    assert preferences_path(.Some("/cfg"), .Some("/home/u")) == "/cfg/flipclock/preferencias.json"
+    assert preferences_path(.None, .Some("/home/u")) == "/home/u/.config/flipclock/preferencias.json"
+    assert preferences_path(.Some(""), .Some("/home/u")) == "/home/u/.config/flipclock/preferencias.json"
+    assert preferences_path(.Some("relative"), .Some("/home/u")) == "/home/u/.config/flipclock/preferencias.json"
+    assert preferences_path(.None, .None) == ""
+}
+
+test "a saved preference is read back and nothing else is left in the folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("nested/preferencias.json")?
+        let changed = flipclock.domain.Settings { show_seconds: true, scale: .Small }
+        provide { SettingsStore.File(path.clone()) } {
+            assert SettingsStore.load() == flipclock.domain.Settings {}
+            SettingsStore.save(changed)?
+            SettingsStore.save(changed)?
+            assert SettingsStore.load() == changed
+        }
+        assert std.sys.Fs.list(dir.join("nested")?)?.len() == 1
+    }
+}
+
+test "an unusable preferences file loads the defaults" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("preferencias.json")?
+        provide { SettingsStore.File(path.clone()) } {
+            std.sys.write_text(path, "{oops")?
+            assert SettingsStore.load() == flipclock.domain.Settings {}
+        }
+        provide { SettingsStore.File(dir.path()) } {
+            assert SettingsStore.load() == flipclock.domain.Settings {}
+        }
+    }
+}
+
+test "a malformed preferences file is reported" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/preferencias.json") } {
+        std.sys.write_text("/preferencias.json", "{oops")?
+
+        assert SettingsStore.load() == flipclock.domain.Settings {}
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("preferências inválidas")
+    }
+}
+
+test "a failed save keeps the previous file and leaves no partial one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("preferencias.json")?
+        provide { SettingsStore.File(path.clone()) } {
+            let before = flipclock.domain.Settings { show_date: true }
+            SettingsStore.save(before)?
+            assert chmod("0500", dir.path())?
+            let failed = try { SettingsStore.save(flipclock.domain.Settings { show_seconds: true })?; false } catch { std.sys.IoError { .. } => true }
+            assert chmod("0700", dir.path())?
+            assert failed
+            assert SettingsStore.load() == before
+        }
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}

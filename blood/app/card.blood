@@ -1,0 +1,198 @@
+namespace flipclock.app
+
+priv const CARD_GAP: f32 = 14.0
+priv const LABEL_PT: f32 = 10.0
+priv const META_PT: f32 = 12.0
+priv const CARD_PAD: f32 = 13.0
+priv const SECTION_GAP: f32 = 4.0
+priv const PROGRESS_HEIGHT: f32 = 16.0
+priv const PROGRESS_GAP: f32 = 8.0
+priv const TIME_PT: f32 = 11.0
+priv const TIME_MIN_WIDTH: f32 = 30.0
+priv const TIME_CHAR_WIDTH: f32 = 6.0
+priv const BAR_HEIGHT: f32 = 2.0
+priv const CONTROLS_GAP: f32 = 4.0
+priv const BUTTON_WIDTH: f32 = 28.0
+priv const BUTTON_HEIGHT: f32 = 24.0
+priv const ICON_SIZE: f32 = 18.0
+priv const ICON_GRID: f32 = 24.0
+priv const COVER_GAP: f32 = 12.0
+
+@derive(Copy)
+priv struct CardLook {
+    width: f32
+    title_pt: f32
+    cover: f32
+}
+
+priv fn card_look(scale: flipclock.domain.Scale) -> CardLook {
+    match scale {
+        .Small => CardLook { width: 300.0, title_pt: 14.0, cover: 52.0 }
+        .Medium => CardLook { width: 340.0, title_pt: 16.0, cover: 68.0 }
+        .Large => CardLook { width: 380.0, title_pt: 18.0, cover: 76.0 }
+    }
+}
+
+priv fn transport_key(transport: flipclock.domain.Transport) -> str {
+    match transport {
+        .Previous => "previous"
+        .PlayPause => "toggle"
+        .Next => "next"
+    }
+}
+
+priv fn now_playing_card(mut v: ui.View<Msg>, s: State) {
+    if !s.fullscreen || !s.settings.show_now_playing { return }
+    let .Some(now) = s.players.current() else { return }
+    let size = card_look(s.settings.scale)
+    let surface = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0d0d10, 1.0)), radius: 8.0 })
+    let pad = ui.Insets { left: CARD_PAD, top: 11.0, right: CARD_PAD, bottom: 9.0 }
+    v.spacer("now-playing-gap", .Fixed { pt: size.width }, .Fixed { pt: CARD_GAP })
+    v.col("now-playing", ui.Box { w: .Fixed { pt: size.width }, h: .Hug, gap: 2.0, pad, style: surface }) { mut v =>
+        let width = size.width - 2.0 * CARD_PAD
+        v.row("body", ui.Box { w: .Fill, h: .Hug, gap: COVER_GAP, align: .Center }) { mut v =>
+            cover_art(mut v, s, size.cover)
+            let inner = width - size.cover - COVER_GAP
+            v.col("text", ui.Box { w: .Fixed { pt: inner }, h: .Hug, gap: 2.0 }) { mut v =>
+                line(mut v, "label", now.label, LABEL_PT, 0x8d8a83, inner)
+                line(mut v, "title", now.title, size.title_pt, 0xf3f0e7, inner)
+                let parts: Vec<str> = []
+                if !now.artist.is_empty() { parts.push(now.artist.clone()) }
+                if !now.album.is_empty() { parts.push(now.album.clone()) }
+                line(mut v, "meta", std.text.join(parts, " • "), META_PT, 0x9a968e, inner)
+            }
+        }
+        if now.progress is .Some(progress) {
+            v.spacer("progress-gap", .Fill, .Fixed { pt: SECTION_GAP })
+            progress_line(mut v, progress, width)
+        }
+        controls(mut v, now)
+    }
+}
+
+priv fn cover_art(mut v: ui.View<Msg>, s: State, side: f32) {
+    let shown = s.cover is .Some && s.art.cover_serial == s.cover_serial && !s.art.cover.is_none()
+    let empty = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x17171c, 1.0)), radius: 5.0 })
+    let surface = if shown { v.style(ui.Style {}) } else { empty }
+    v.col("cover", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, style: surface }) { mut v =>
+        if shown { v.image("art", ui.Size { w: side, h: side }, s.art.cover) }
+    }
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, text: str, pt: f32, rgb: u32, width: f32) {
+    if text.is_empty() { return }
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(rgb, 1.0))
+        font: ui.Font.aligned(pt, ui.FACE_USER, .Left)
+    })
+    let budget = (width / (pt * 0.49)).to_u64()
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: pt * 1.3 } }) { mut v =>
+        v.text("text", flipclock.domain.fit_line(text, budget), ink)
+    }
+}
+
+priv fn progress_line(mut v: ui.View<Msg>, progress: flipclock.domain.Progress, width: f32) {
+    let elapsed = flipclock.domain.format_timestamp(progress.elapsed_ms)
+    let total = flipclock.domain.format_timestamp(progress.duration_ms)
+    let cell = std.num.max(TIME_MIN_WIDTH, total.len().to_u32().to_f32() * TIME_CHAR_WIDTH)
+    let bar = width - 2.0 * (cell + PROGRESS_GAP)
+    let ratio = (progress.elapsed_ms.to_f64() / progress.duration_ms.to_f64()).to_f32()
+    v.row("progress", ui.Box { w: .Fill, h: .Fixed { pt: PROGRESS_HEIGHT }, gap: PROGRESS_GAP, align: .Center }) { mut v =>
+        time(mut v, "elapsed", elapsed, cell)
+        let track = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x26262c, 1.0)), radius: BAR_HEIGHT / 2.0 })
+        v.row("bar", ui.Box { w: .Fixed { pt: bar }, h: .Fixed { pt: BAR_HEIGHT }, style: track }) { mut v =>
+            let done = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xe7c56a, 0.75)) })
+            v.rect("fill", ui.Box { w: .Fixed { pt: bar * ratio }, h: .Fill, style: done })
+        }
+        time(mut v, "total", total, cell)
+    }
+}
+
+priv fn time(mut v: ui.View<Msg>, key: str, text: str, width: f32) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8d8a83, 1.0))
+        font: ui.Font.aligned(TIME_PT, ui.FACE_USER, .Center)
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.text("text", text, ink)
+    }
+}
+
+priv fn controls(mut v: ui.View<Msg>, now: flipclock.domain.NowPlaying) {
+    let transports: [flipclock.domain.Transport; 3] = [.Previous, .PlayPause, .Next]
+    if !now.can.toggle && !now.can.previous && !now.can.next { return }
+    v.row("controls", ui.Box { w: .Fill, h: .Fixed { pt: BUTTON_HEIGHT }, gap: CONTROLS_GAP, justify: .Center }) { mut v =>
+        for transport in transports {
+            if now.can.allows(transport) { control_button(mut v, now, transport) }
+        }
+    }
+}
+
+priv fn control_face(transport: flipclock.domain.Transport, playing: bool) -> (Icon, str) {
+    match transport {
+        .Previous => (Icon.Previous, "Faixa anterior")
+        .PlayPause => if playing { (Icon.Pause, "Pausar") } else { (Icon.Play, "Reproduzir") }
+        .Next => (Icon.Next, "Próxima faixa")
+    }
+}
+
+priv fn control_button(mut v: ui.View<Msg>, now: flipclock.domain.NowPlaying, transport: flipclock.domain.Transport) {
+    let (icon, name) = control_face(transport, now.playing)
+    v.stack(transport_key(transport), ui.Box { w: .Fixed { pt: BUTTON_WIDTH }, h: .Fixed { pt: BUTTON_HEIGHT } }) { mut v =>
+        let hit = v.style(ui.Style {
+            radius: 4.0
+            bg: .Some(ui.Color.clear())
+            color: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.from_rgb(0x232329, 1.0))
+            focus_for: v.scope_id().child("action")
+        })
+        v.button_box("action", name, .Fill, .Fill, hit, .Press(now.player.clone(), transport))
+        v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            draw_icon(mut v, icon)
+        }
+    }
+}
+
+@derive(Copy)
+priv enum Icon { Previous, Play, Pause, Next }
+
+priv fn draw_icon(mut v: ui.View<Msg>, icon: Icon) {
+    let size = ui.Size { w: ICON_SIZE, h: ICON_SIZE }
+    let key = match icon {
+        .Previous => "previous"
+        .Play => "play"
+        .Pause => "pause"
+        .Next => "next"
+    }
+    v.canvas(key, size) { mut c, _ =>
+        match icon {
+            .Previous => {
+                block(mut c, 7.0, 9.4)
+                triangle(mut c, 19.0, 5.0, 19.0, 19.0, 9.5, 12.0)
+            }
+            .Play => triangle(mut c, 8.5, 5.0, 19.0, 12.0, 8.5, 19.0)
+            .Pause => {
+                block(mut c, 7.0, 10.6)
+                block(mut c, 13.4, 17.0)
+            }
+            .Next => {
+                block(mut c, 14.6, 17.0)
+                triangle(mut c, 5.0, 5.0, 14.5, 12.0, 5.0, 19.0)
+            }
+        }
+    }
+}
+
+priv fn icon_point(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x * ICON_SIZE / ICON_GRID, y * ICON_SIZE / ICON_GRID)
+}
+
+priv fn triangle(mut c: ui.canvas.Ctx, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32) {
+    c.tri_solid(icon_point(ax, ay), icon_point(bx, by), icon_point(cx, cy), ui.Color.from_rgb(0xb6b2a8, 1.0), 0)
+}
+
+priv fn block(mut c: ui.canvas.Ctx, left: f32, right: f32) {
+    triangle(mut c, left, 5.0, right, 5.0, right, 19.0)
+    triangle(mut c, left, 5.0, right, 19.0, left, 19.0)
+}

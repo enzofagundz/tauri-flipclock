@@ -1,0 +1,9 @@
+namespace flipclock.domain
+
+priv const ROUNDING_PT: f32 = 2.0
+
+pub fn covers_display(window_w: f32, window_h: f32, display_w: f32, display_h: f32) -> bool {
+    display_w > 0.0 && display_h > 0.0 && near(window_w, display_w) && near(window_h, display_h)
+}
+
+priv fn near(a: f32, b: f32) -> bool { a - b <= ROUNDING_PT && b - a <= ROUNDING_PT }

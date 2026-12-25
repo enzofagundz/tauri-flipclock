@@ -1,0 +1,125 @@
+namespace flipclock.app
+
+priv const MENU_WIDTH: f32 = 200.0
+priv const ITEM_HEIGHT: f32 = 26.0
+priv const MENU_PAD: f32 = 4.0
+
+@derive(Copy)
+pub enum MenuItem {
+    Settings,
+    Pin,
+    Fullscreen,
+    Quit,
+}
+
+priv fn menu_list() -> ui.Id { ui.key("root").child("menu").child("place").child("anchor").child("list") }
+
+pub fn menu_item(which: MenuItem) -> ui.Id { menu_list().child(item_key(which)) }
+
+priv fn item_key(which: MenuItem) -> str {
+    match which {
+        .Settings => "settings",
+        .Pin => "pin",
+        .Fullscreen => "fullscreen",
+        .Quit => "quit",
+    }
+}
+
+pub fn menu_button() -> ui.Id { ui.key("root").child("face").child("panel").child("menu") }
+
+priv const TRIGGER_PT: f32 = 16.0
+priv const LINE_WIDTH: f32 = 10.0
+priv const UNSEEN_BUT_FOCUSABLE: f32 = 0.004
+
+priv fn trigger(mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        opacity: UNSEEN_BUT_FOCUSABLE
+        hover_opacity: .Some(1.0)
+        pressed_opacity: .Some(1.0)
+        inherit_hover: true
+        radius: 4.0
+        bg: .Some(ui.Color.from_rgb(0x1e1e24, 1.0))
+    })
+    v.col("menu", ui.Box { w: .Fixed { pt: TRIGGER_PT }, h: .Fixed { pt: TRIGGER_PT }, gap: 2.0, align: .Center, justify: .Center, style }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xb6b2a8, 1.0)) })
+        for i in 0..3 {
+            v.rect("line-$i", ui.Box { w: .Fixed { pt: LINE_WIDTH }, h: .Fixed { pt: 1.5 }, style: line })
+        }
+    }
+    v.on_click(.OpenMenu)
+}
+
+priv fn surface_input(move event: ui.InputEvent) -> ui.Reply<Msg> {
+    if event.kind is .Focus { return .Send(.FocusMenuButton) }
+    .Pass
+}
+
+priv fn menu(mut v: ui.View<Msg>, s: State) {
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_input() { move event => menu_backdrop_input(move event) }
+        let size = flipclock.domain.window_size(s.settings)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("anchor", ui.Box { w: .Fixed { pt: size.width }, h: .Fixed { pt: size.height }, align: .Start, pad: ui.Insets.all(MENU_PAD) }) { mut v =>
+                menu_entries(mut v, s)
+            }
+        }
+    }
+}
+
+priv fn menu_entries(mut v: ui.View<Msg>, s: State) {
+    let surface = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.from_rgb(0x141417, 1.0))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x2b2b32, 1.0))
+        radius: 8.0
+        pad: ui.Insets.all(MENU_PAD)
+    })
+    v.col("list", ui.Box { w: .Fixed { pt: MENU_WIDTH }, h: .Hug, style: surface }) { mut v =>
+        v.describe_dialog()
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseMenu)
+        shortcuts(mut v)
+        entry(mut v, .Settings, "Configurações", .OpenSettings)
+        if s.pinned_unavailable {
+            unavailable(mut v, "Fixar (indisponível)")
+        } else {
+            entry(mut v, .Pin, if s.settings.pinned { "Soltar" } else { "Fixar" }, .TogglePinned)
+        }
+        entry(mut v, .Fullscreen, if s.fullscreen { "Sair da tela cheia" } else { "Tela cheia" }, .ToggleFullscreen)
+        entry(mut v, .Quit, "Sair", .Quit)
+    }
+}
+
+priv fn entry_style(mut v: ui.View<Msg>, color: u32) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 4.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.from_rgb(0x232329, 1.0))
+        color: .Some(ui.Color.from_rgb(color, 1.0))
+        text_align: .Some(.Left)
+        font: ui.Font.sized(13.0, ui.FACE_USER)
+    })
+}
+
+priv fn entry(mut v: ui.View<Msg>, which: MenuItem, label: str, move msg: Msg) {
+    let style = entry_style(mut v, 0xf3f0e7)
+    v.button_box(item_key(which), label, .Fill, .Fixed { pt: ITEM_HEIGHT }, style, move msg)
+}
+
+priv fn unavailable(mut v: ui.View<Msg>, label: str) {
+    let ink = entry_style(mut v, 0x6a6a74)
+    v.col("pin_off", ui.Box { w: .Fill, h: .Fixed { pt: ITEM_HEIGHT }, justify: .Center, style: ink }) { mut v =>
+        v.text("label", label, ink)
+    }
+}
+
+priv fn menu_backdrop_input(move event: ui.InputEvent) -> ui.Reply<Msg> {
+    if event.kind is .Down { button: .Left, .. } { return .Send(.CloseMenu) }
+    if event.kind is .Focus { return .Send(.SkipMenuBackdrop(event.mods.shift)) }
+    .Pass
+}

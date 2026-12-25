@@ -1,0 +1,98 @@
+namespace flipclock.domain
+
+@derive(Eq)
+pub enum ArtworkRef {
+    Local(str)
+    Remote(str)
+}
+
+pub fn artwork_ref(url: str) -> Option<ArtworkRef> {
+    let trimmed = url.trim()
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") { return .Some(.Remote(trimmed.clone())) }
+    if !trimmed.starts_with("file://") { return .None }
+    let .Some(path) = percent_decode(trimmed[7..trimmed.len()]) else { return .None }
+    if !path.starts_with("/") { return .None }
+    .Some(.Local(move path))
+}
+
+priv fn percent_decode(text: str) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        if byte == '%' && at + 2 < text.len() && hex(text.byte(at + 1)) is .Some(high) && hex(text.byte(at + 2)) is .Some(low) {
+            let decoded = high * 16 + low
+            if decoded == 0 { return .None }
+            out.push_byte(decoded)
+            at += 3
+        } else {
+            out.push_byte(byte)
+            at += 1
+        }
+    }
+    try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn hex(byte: u8) -> Option<u8> {
+    if byte >= '0' && byte <= '9' { return .Some(byte - '0') }
+    if byte >= 'a' && byte <= 'f' { return .Some(byte - 'a' + 10) }
+    if byte >= 'A' && byte <= 'F' { return .Some(byte - 'A' + 10) }
+    .None
+}
+
+pub const MAX_ARTWORK_BYTES: u64 = 4_194_304
+pub const COVER_PX: u64 = 152
+
+priv const MAX_ARTWORK_PIXELS: u64 = 16_777_216
+priv const CORNER_PX: f32 = 11.0
+
+@derive(Eq)
+pub struct Cover {
+    pub pixels: Vec<u8>
+}
+
+pub fn cover_from_bytes(bytes: [u8]) -> Option<Cover> {
+    if bytes.len() > MAX_ARTWORK_BYTES { return .None }
+    try { .Some(decode_cover(bytes)?) } catch {
+        image.Error.Malformed => .None
+        image.Error.Unsupported => .None
+        image.Error.PixelLimit { .. } => .None
+    }
+}
+
+priv fn decode_cover(bytes: [u8]) -> Cover fails { image.Error } {
+    let caps = image.Caps { max_pixels: MAX_ARTWORK_PIXELS }
+    let header = image.inspect(bytes, caps)?
+    if !(header.format is .Png || header.format is .Jpeg || header.format is .Webp) { fail image.Error.Unsupported }
+    let source = image.decode(bytes, caps)?
+    let square = center_square(source)
+    let scaled = image.resample(square, COVER_PX.to_u32(), COVER_PX.to_u32(), .Lanczos)?
+    let pixels = scaled.pixels.clone()
+    round_corners(mut pixels)
+    Cover { pixels }
+}
+
+priv fn center_square(source: image.Image) -> image.Image {
+    let w = source.w.to_u64()
+    let h = source.h.to_u64()
+    let side = std.num.min(w, h)
+    let left = (w - side) / 2
+    let top = (h - side) / 2
+    let pixels: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for y in 0..side {
+        let from = ((top + y) * w + left) * 4
+        for i in from..from + side * 4 { pixels.push(source.pixels[i]) }
+    }
+    image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
+}
+
+priv fn round_corners(mut pixels: Vec<u8>) {
+    let side = COVER_PX.to_f32()
+    for y in 0..COVER_PX {
+        for x in 0..COVER_PX {
+            let at = (y * COVER_PX + x) * 4 + 3
+            let alpha = pixels[at].to_f32() * corner_alpha(x.to_f32() + 0.5, y.to_f32() + 0.5, side, side, CORNER_PX)
+            pixels[at] = (alpha + 0.5).to_u64().to_u8()
+        }
+    }
+}

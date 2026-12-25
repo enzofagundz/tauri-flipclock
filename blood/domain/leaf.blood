@@ -1,0 +1,78 @@
+namespace flipclock.domain
+
+pub const STRIPS: u64 = 17
+
+priv const PERSPECTIVE: f32 = 700.0
+
+@derive(Copy)
+pub struct Leaf {
+    pub upper: bool
+    pub theta: f32
+}
+
+@derive(Copy)
+pub struct Strip {
+    pub width: f32
+    pub height: f32
+}
+
+pub struct LeafStrips {
+    pub lead: f32
+    pub strips: Vec<flipclock.domain.Strip>
+}
+
+priv fn bezier(a: f32, b: f32, t: f32) -> f32 {
+    let u = 1.0 - t
+    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+}
+
+priv fn ease_in_out(x: f32) -> f32 {
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _i in 0..24 {
+        let mid = (lo + hi) / 2.0
+        if bezier(0.42, 0.58, mid) < x { lo = mid } else { hi = mid }
+    }
+    bezier(0.0, 1.0, lo)
+}
+
+pub fn leaf_at(progress: f32) -> flipclock.domain.Leaf {
+    if progress < 0.5 {
+        flipclock.domain.Leaf { upper: true, theta: ease_in_out(progress * 2.0) * std.f32.HALF_PI }
+    } else {
+        flipclock.domain.Leaf { upper: false, theta: (1.0 - ease_in_out((progress - 0.5) * 2.0)) * std.f32.HALF_PI }
+    }
+}
+
+pub fn strip_rows(half_px: u64) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    for i in 0..=STRIPS { rows.push(half_px * i / STRIPS) }
+    rows
+}
+
+priv fn magnification(distance: f32, theta: f32) -> f32 {
+    PERSPECTIVE / (PERSPECTIVE - distance * std.f32.sin(theta))
+}
+
+priv fn projected(distance: f32, theta: f32) -> f32 {
+    let (_, cos) = std.f32.sin_cos(theta)
+    distance * cos * magnification(distance, theta)
+}
+
+pub fn leaf_strips(width: f32, half: f32, rows: Vec<u64>, upper: bool, theta: f32) -> flipclock.domain.LeafStrips {
+    let strips: Vec<flipclock.domain.Strip> = []
+    let count = rows.len() - 1
+    let half_px = rows[count].to_f32()
+    for i in 0..count {
+        let top = half * rows[i].to_f32() / half_px
+        let bottom = half * rows[i + 1].to_f32() / half_px
+        let near = if upper { half - bottom } else { top }
+        let far = if upper { half - top } else { bottom }
+        strips.push(flipclock.domain.Strip {
+            width: width * magnification((near + far) / 2.0, theta)
+            height: projected(far, theta) - projected(near, theta)
+        })
+    }
+    let lead = if upper { half - projected(half, theta) } else { half }
+    flipclock.domain.LeafStrips { lead, strips: move strips }
+}

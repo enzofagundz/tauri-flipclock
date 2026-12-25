@@ -1,0 +1,36 @@
+namespace flipclock.domain
+
+test "missing settings fields keep the current defaults" {
+    let d = Settings {}
+    assert d.version == 1
+    assert d.format_24h && d.show_now_playing
+    assert !d.show_seconds && !d.show_date && !d.pinned
+    assert d.corner is .TopRight && d.scale is .Medium
+    assert Settings.from_json("{}") == d
+    assert Settings.from_json("{\"show_seconds\": true}") == Settings { show_seconds: true }
+}
+
+test "a document that is not a JSON object falls back to the defaults" {
+    assert Settings.from_json("") == Settings {}
+    assert Settings.from_json("{not json") == Settings {}
+    assert Settings.from_json("[1, 2]") == Settings {}
+    assert Settings.from_json("{\"show_date\": true") == Settings {}
+}
+
+test "an invalid field falls back alone and unknown fields are ignored" {
+    assert Settings.from_json("{\"format_24h\": \"yes\", \"show_date\": true, \"version\": \"two\"}") == Settings { show_date: true }
+    assert Settings.from_json("{\"corner\": \"middle\", \"scale\": \"small\"}") == Settings { scale: .Small }
+    assert Settings.from_json("{\"corner\": \"bottom_left\", \"scale\": 42}") == Settings { corner: .BottomLeft }
+    assert Settings.from_json("{\"scale\": \"large\", \"theme\": \"neon\"}") == Settings { scale: .Large }
+    assert Settings.from_json("{\"pinned\": null, \"version\": 0}") == Settings {}
+    assert Settings.from_json("{\"version\": 4294967296}") == Settings {}
+}
+
+test "every setting survives a round trip through the stored text" {
+    let changed = Settings { version: 3, format_24h: false, show_seconds: true, show_date: true, pinned: true, show_now_playing: false, corner: .BottomRight, scale: .Large }
+    assert Settings.from_json(changed.to_json()) == changed
+    let other = Settings { corner: .TopLeft, scale: .Small }
+    assert Settings.from_json(other.to_json()) == other
+    assert Settings {}.to_json().contains("\"top_right\"")
+    assert Settings {}.to_json().contains("\"medium\"")
+}

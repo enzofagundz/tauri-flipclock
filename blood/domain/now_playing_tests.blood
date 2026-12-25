@@ -1,0 +1,176 @@
+namespace flipclock.domain
+
+priv const FIREFOX: str = "org.mpris.MediaPlayer2.firefox.instance_1"
+priv const CHROMIUM: str = "org.mpris.MediaPlayer2.chromium.instance_2"
+
+priv fn player(bus_name: str, status: PlaybackStatus, title: str) -> PlayerSnapshot {
+    PlayerSnapshot { bus_name: bus_name.clone(), status, track: Track { title: title.clone() } }
+}
+
+priv fn hear(mut state: NowPlayingState, move heard: PlayerSnapshot) {
+    let present: Vec<str> = [FIREFOX, CHROMIUM]
+    state.hear(PlayersReport { present: .Some(present), players: [move heard] })
+}
+
+priv fn shown(state: NowPlayingState) -> str {
+    if state.current() is .Some(now) { now.title.clone() } else { "" }
+}
+
+test "only browser bus names are players" {
+    for name in ["org.mpris.MediaPlayer2.firefox.instance_1_2", "org.mpris.MediaPlayer2.chromium.instance123", "org.mpris.MediaPlayer2.brave.instance_456", "org.mpris.MediaPlayer2.chrome.instance_789", "org.mpris.MediaPlayer2.zen.instance_10"] {
+        assert "$name ${is_browser_player(name)}" == "$name true"
+    }
+    for name in ["org.mpris.MediaPlayer2.rhythmbox", "org.mpris.MediaPlayer2.spotify", "org.mpris.MediaPlayer2.mpv", "org.mpris.MediaPlayer2.playerctld", "org.mpris.MediaPlayer2.vlc", "org.mpris.MediaPlayer2.firefoxish.instance1", "com.example.MediaPlayer2.firefox", "", "firefox"] {
+        assert "$name ${is_browser_player(name)}" == "$name false"
+    }
+}
+
+test "the label is the identity without Mozilla, upper-cased, or the bus token" {
+    assert browser_label("Mozilla firefox", FIREFOX) == "FIREFOX"
+    assert browser_label("Mozilla zen", FIREFOX) == "ZEN"
+    assert browser_label("mozilla zen", FIREFOX) == "ZEN"
+    assert browser_label("Chrome", CHROMIUM) == "CHROME"
+    assert browser_label("Brave", "org.mpris.MediaPlayer2.brave.instance_4") == "BRAVE"
+    assert browser_label("  Mozilla firefox  ", FIREFOX) == "FIREFOX"
+    assert browser_label("", CHROMIUM) == "CHROMIUM"
+}
+
+test "track text is trimmed, artists are joined and empty parts are omitted" {
+    let track = Track.from_raw("  Song  ", ["First", "", "Second"], "Album")
+    assert track == Track { title: "Song", artist: "First, Second", album: "Album" }
+
+    let blank: Vec<str> = ["", "  "]
+    assert Track.from_raw("Song", blank, " ") == Track { title: "Song" }
+    let none: Vec<str> = []
+    assert Track.from_raw("Song", none, "") == Track { title: "Song" }
+    assert Track.from_raw("Song", ["  "], "Album") == Track { title: "Song", album: "Album" }
+    assert Track.from_raw("Song", ["Solo"], "").artist == "Solo"
+}
+
+test "line breaks in metadata become spaces" {
+    let track = Track.from_raw("A\nB", ["C\tD"], "E\r\nF")
+    assert track == Track { title: "A B", artist: "C D", album: "E  F" }
+}
+
+test "a playing player wins over a paused one heard later" {
+    let state = NowPlayingState {}
+    hear(mut state, player(CHROMIUM, .Playing, "Playing"))
+    hear(mut state, player(FIREFOX, .Paused, "Paused"))
+
+    assert shown(state) == "Playing"
+    assert state.current() is .Some(now) && now.playing && now.player == CHROMIUM
+}
+
+test "the most recently active paused player stays when nothing plays" {
+    let state = NowPlayingState {}
+    hear(mut state, player(FIREFOX, .Paused, "Firefox"))
+    hear(mut state, player(CHROMIUM, .Paused, "Chromium"))
+    assert shown(state) == "Chromium"
+
+    hear(mut state, player(FIREFOX, .Paused, "Firefox again"))
+    assert shown(state) == "Firefox again"
+}
+
+test "an unchanged rescan does not make a paused player most recent" {
+    let state = NowPlayingState {}
+    hear(mut state, player(CHROMIUM, .Paused, "Chromium"))
+    hear(mut state, player(FIREFOX, .Paused, "Firefox"))
+
+    hear(mut state, player(CHROMIUM, .Paused, "Chromium"))
+
+    assert shown(state) == "Firefox"
+}
+
+test "stopped players are not shown" {
+    let state = NowPlayingState {}
+    hear(mut state, player(FIREFOX, .Stopped, "Stopped"))
+
+    assert state.current() is .None
+}
+
+test "a player that left the bus is removed" {
+    let state = NowPlayingState {}
+    hear(mut state, player(FIREFOX, .Playing, "Song"))
+    let present: Vec<str> = []
+
+    state.hear(PlayersReport { present: .Some(present) })
+
+    assert state.current() is .None
+}
+
+test "a player that could not be read keeps its last state" {
+    let state = NowPlayingState {}
+    hear(mut state, player(FIREFOX, .Playing, "Song"))
+
+    state.hear(PlayersReport { present: .Some([FIREFOX]) })
+    assert shown(state) == "Song"
+
+    state.hear(PlayersReport { failures: ["the bus is gone"] })
+    assert shown(state) == "Song"
+}
+
+test "a player outside the allowlist is never taken in" {
+    let state = NowPlayingState {}
+    hear(mut state, player("org.mpris.MediaPlayer2.spotify", .Playing, "Song"))
+
+    assert state.current() is .None
+}
+
+test "the card model carries the label and the track" {
+    let state = NowPlayingState {}
+    let heard = PlayerSnapshot { bus_name: CHROMIUM, identity: "Chrome", status: .Playing, track: Track.from_raw("Song", ["Artist"], "Album") }
+
+    hear(mut state, move heard)
+
+    assert state.current() == .Some(NowPlaying { player: CHROMIUM, label: "CHROME", title: "Song", artist: "Artist", album: "Album", art_url: "", playing: true })
+}
+
+test "MPRIS properties are read into a snapshot" {
+    let properties = wire(["PlaybackStatus", "Playing", "xesam:title", "Song", "xesam:artist", "A", "xesam:artist", "B", "xesam:album", "Album", "Position", "12"])
+    let root = wire(["Identity", "Mozilla firefox"])
+
+    let heard = player_snapshot(FIREFOX, properties.view_of(), root.view_of())
+
+    assert heard == PlayerSnapshot { bus_name: FIREFOX, identity: "Mozilla firefox", status: .Playing, track: Track { title: "Song", artist: "A, B", album: "Album" }, position_ms: .Some(0) }
+}
+
+test "missing or unreadable properties leave an empty stopped player" {
+    let broken: Vec<u8> = [255, 0, 254, 0, 1]
+    let empty: Vec<u8> = []
+
+    assert player_snapshot(FIREFOX, broken.view_of(), empty.view_of()) == PlayerSnapshot { bus_name: FIREFOX }
+}
+
+priv fn wire(fields: [str]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for field in fields {
+        out.push_str(field)
+        out.push_byte(0)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "a line longer than its budget is cut with an ellipsis" {
+    assert fit_line("Song", 10) == "Song"
+    assert fit_line("abcdefghij", 10) == "abcdefghij"
+    assert fit_line("abcdefghijk", 10) == "abcdefghi…"
+    assert fit_line("abcd efghijk", 6) == "abcd…"
+    assert fit_line("日本語日本語", 6) == "日本…"
+}
+
+test "capitals take more of the line than small letters" {
+    assert fit_line("ABCDEFGHIJ", 10) == "ABCDEFG…"
+    assert fit_line("ABCDEFGH", 10) == "ABCDEFGH"
+}
+
+test "the art url travels from the MPRIS properties to the shown track" {
+    let bus = "org.mpris.MediaPlayer2.firefox"
+    let properties = std.bytes.of_str("PlaybackStatus\0Playing\0mpris:artUrl\0file:///tmp/a.png\0")
+    let state = NowPlayingState.new()
+
+    state.hear(PlayersReport { players: [player_snapshot(bus, properties.view_of(), [])] })
+
+    let shown = state.current()
+    assert shown is .Some
+    if shown is .Some(now) { assert now.art_url == "file:///tmp/a.png" }
+}

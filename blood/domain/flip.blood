@@ -1,0 +1,29 @@
+namespace flipclock.domain
+
+priv const MAX_NORMAL_GAP_NS: i64 = 2000000000
+
+pub fn flipping_digits(before: str, after: str, gap: Option<std.time.Duration>, reduced_motion: bool) -> Vec<bool> {
+    let ticking = gap is .Some(elapsed) && elapsed.ns >= 0 && elapsed.ns <= MAX_NORMAL_GAP_NS
+    let out: Vec<bool> = []
+    for i in 0..after.len() {
+        out.push(ticking && !reduced_motion && i < before.len() && before.byte(i) != after.byte(i))
+    }
+    out
+}
+
+pub const FLIP_NS: u64 = 450000000
+
+@derive(Copy, Eq)
+pub struct Flip {
+    pub position: u64
+    pub from: u8
+    pub started_ns: u64
+}
+
+pub fn Flip.done(f: flipclock.domain.Flip, now_ns: u64) -> bool {
+    now_ns - f.started_ns >= FLIP_NS
+}
+
+pub fn Flip.progress(f: flipclock.domain.Flip, now_ns: u64) -> f32 {
+    std.f32.min((now_ns - f.started_ns).to_f32() / FLIP_NS.to_f32(), 1.0)
+}

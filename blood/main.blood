@@ -1,0 +1,130 @@
+namespace flipclock
+
+priv const FONT_FILE: str = "RobotoCondensed-Bold.ttf"
+priv const REPORT_QUEUE: u64 = 16
+priv const COVER_QUEUE: u64 = 4
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    let preferences = flipclock.app.preferences_path(std.sys.Env.var("XDG_CONFIG_HOME"), std.sys.Env.var("HOME"))
+    provide { ui.WindowHost, ui.WaylandHost, std.sys.Clock.Live, std.tasks.PoolTasks, flipclock.app.SessionBus.Libdbus, flipclock.app.SettingsStore.File(preferences) } {
+        provide { http.DnsLookup, http.ClientFetch(flipclock.app.cover_client_config()), flipclock.app.SingleInstance.Lock(std.sys.Env.var("XDG_RUNTIME_DIR")) } {
+            let claim = flipclock.app.SingleInstance.claim()
+            if claim is .Secondary {
+                std.sys.Stdio.eprintln("flipclock: já está em execução")
+                flipclock.app.SingleInstance.release(move claim)
+                0
+            } else {
+                run_listening(move claim)
+            }
+        }
+    }
+}
+
+priv fn run_listening(move claim: flipclock.app.Claim) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, http.Client, flipclock.app.SessionBus, flipclock.app.SettingsStore, flipclock.app.SingleInstance } {
+    let settings = flipclock.app.SettingsStore.load()
+    let state = flipclock.app.State.start(settings)
+    state.reduced_motion = reduced_motion()
+    state.pinned_unavailable = !settings.pinned && !layer_shell_available()
+    let reports = std.sync.Channel<flipclock.domain.PlayersReport>.new(REPORT_QUEUE)
+    let orders = std.sync.Channel<flipclock.app.ReaderOrder>.new(0)
+    let downloads = std.sync.Channel<flipclock.app.CoverOrder>.new(0)
+    let covers = std.sync.Channel<flipclock.app.FetchedCover>.new(COVER_QUEUE)
+    let status: u8 = 0
+    scope {
+        let reader = fork { flipclock.app.run_reader(reports, orders) }
+        let loader = fork { flipclock.app.run_cover_loader(downloads, covers) }
+        provide { flipclock.app.Players.Link(reports, orders), flipclock.app.Covers.Link(downloads, covers) } {
+            provide { flipclock.app.Windows.Screen } { status = flipclock.app.show_until_exit(mut state, move claim) }
+        }
+        let _ = orders.try_send(.Stop)
+        let _ = downloads.try_send(.Stop)
+        std.tasks.Task.cancel(move loader)
+        std.tasks.Task.join_ok(move reader)
+    }
+    std.sync.Channel.release(move downloads)
+    std.sync.Channel.release(move covers)
+    std.sync.Channel.release(move reports)
+    std.sync.Channel.release(move orders)
+    status
+}
+
+priv layer flipclock.app.Windows.Screen: flipclock.app.Windows needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } {
+    fn show(mut state: flipclock.app.State) -> flipclock.app.WindowEnd fails { std.sys.IoError } {
+        run_window(mut state)?
+    }
+}
+
+priv fn run_window(mut state: flipclock.app.State) -> flipclock.app.WindowEnd needs { ui.WindowHost, ui.WaylandHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, flipclock.app.SettingsStore, flipclock.app.Players, flipclock.app.Covers } fails { std.sys.IoError } {
+    let wanted = state.window_spec()
+    let w = wanted.size.width
+    let h = wanted.size.height
+    let (sh, choice) = open_surface(wanted.mode == .Pinned, wanted.corner, w, h)
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("flipclock: não foi possível abrir a janela")
+        return .Exit(2)
+    }
+    defer sh.close()
+    let font = load_font(mut sh)
+    if font is .None {
+        std.sys.Stdio.eprintln("flipclock: fonte $FONT_FILE não encontrada, usando a padrão")
+    }
+    state.art = flipclock.app.Art {}
+    let textures = Textures {}
+
+    let scene = ui.Scene.new<flipclock.app.Msg>(w, h)
+    ui.dispatch_with(mut scene, mut state, .Opened(choice), flipclock.app.draw, flipclock.app.on)
+    let opened = state.window_spec()
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let open = true
+    while open {
+        let covering = covers_display(sh, scene.vp())
+        if covering != state.covering { ui.dispatch_with(mut scene, mut state, .Covered(covering), flipclock.app.draw, flipclock.app.on) }
+        flipclock.app.turn(mut scene, mut state)?
+        if state.needs_reopen(opened) {
+            state.remember_focus(scene.focused())
+            return .Reopen
+        }
+        if font is .Some(path) {
+            let scale = device_scale(sh)
+            let faces = state.card_faces()
+            if scale != textures.scale || faces != textures.wanted {
+                if !load_textures(mut sh, mut textures, mut state.art, path, faces, scale) {
+                    textures.scale = scale
+                    textures.wanted = state.card_faces()
+                    std.sys.Stdio.eprintln("flipclock: não foi possível preparar os dígitos, seguindo sem animação")
+                }
+                scene.invalidate()
+            }
+            if load_strips(mut sh, textures, mut state.art, state.wanted_strips()) { scene.invalidate() }
+        }
+        if load_cover_texture(mut sh, mut state.art, state.cover, state.cover_serial) { scene.invalidate() }
+        let kind = scene.step_host_with(state, mut sh, flipclock.app.draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+            let _ = sh.present(mut scene, kind, scene.wants_frame())
+        }
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
+            sh.poll_inputs_with(state.poll_ms(), mut into, mut scene, mut state, ui.OutlineText {}, flipclock.app.draw, flipclock.app.on)
+        }
+    }
+    flipclock.app.turn(mut scene, mut state)?
+    .Exit(0)
+}
+
+priv fn covers_display(sh: ui.Window, window: ui.Size) -> bool needs { ui.WindowHost } {
+    let .Some(display) = sh.window_display() else { return false }
+    let frame = display.frame_rect()
+    flipclock.domain.covers_display(window.w, window.h, frame.w, frame.h)
+}
+
+priv fn load_font(mut sh: ui.Window) -> Option<str> needs { ui.WindowHost, std.sys.Fs } {
+    let beside = try { std.path.parent(std.sys.Fs.read_link("/proc/self/exe")?)? } catch {
+        std.sys.IoError { .. } => ".",
+        NotFound => ".",
+    }
+    let installed = std.path.join(beside, "../share/flipclock/$FONT_FILE")
+    if sh.font(ui.FACE_USER, installed, 0) { return .Some(move installed) }
+    let checkout = std.path.join(beside, "assets/$FONT_FILE")
+    if sh.font(ui.FACE_USER, checkout, 0) { return .Some(move checkout) }
+    .None
+}

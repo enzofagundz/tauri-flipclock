@@ -1,0 +1,5 @@
+#!/bin/bash
+prefix="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+args=()
+for a in "$@"; do [[ $a == -fno-gnu-inline-asm ]] || args+=("$a"); done
+exec clang -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -L"$prefix/lib" "${args[@]}"

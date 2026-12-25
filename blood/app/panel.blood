@@ -1,0 +1,268 @@
+namespace flipclock.app
+
+priv const CARD_WIDTH: f32 = 336.0
+priv const ROW_HEIGHT: f32 = 28.0
+priv const MARK_SIZE: f32 = 16.0
+priv const MARK_GAP: f32 = 8.0
+priv const DOT_SIZE: f32 = 8.0
+priv const TITLE_PT: f32 = 16.0
+priv const BODY_PT: f32 = 13.0
+
+pub const PANEL_SIZE: flipclock.domain.Size = flipclock.domain.Size { width: 360.0, height: 440.0 }
+
+@derive(Copy)
+pub enum Control {
+    Close,
+    Format,
+    Seconds,
+    Date,
+    NowPlaying,
+    Pinned,
+    Corner(flipclock.domain.Corner),
+    Scale(flipclock.domain.Scale),
+}
+
+priv fn is_control(id: ui.Id) -> bool {
+    let all = [Control.Close, .Format, .Seconds, .Date, .NowPlaying, .Pinned, .Corner(.TopLeft), .Corner(.TopRight), .Corner(.BottomLeft), .Corner(.BottomRight), .Scale(.Small), .Scale(.Medium), .Scale(.Large)]
+    for which in all {
+        if control(which) == id { return true }
+    }
+    false
+}
+
+pub fn control(which: Control) -> ui.Id {
+    let card = ui.key("root").child("settings").child("center").child("card")
+    match which {
+        .Close => card.child("head").child("close"),
+        .Format => card.child("format").child("action"),
+        .Seconds => card.child("seconds").child("action"),
+        .Date => card.child("date").child("action"),
+        .NowPlaying => card.child("now_playing").child("action"),
+        .Pinned => card.child("pinned").child("action"),
+        .Corner(corner) => card.child(corner_row(corner)).child(corner_key(corner)).child("action"),
+        .Scale(scale) => card.child("scales").child(scale_key(scale)).child("action"),
+    }
+}
+
+priv fn corner_row(corner: flipclock.domain.Corner) -> str {
+    match corner {
+        .TopLeft | .TopRight => "top",
+        .BottomLeft | .BottomRight => "bottom",
+    }
+}
+
+priv fn corner_key(corner: flipclock.domain.Corner) -> str {
+    match corner {
+        .TopLeft => "top_left",
+        .TopRight => "top_right",
+        .BottomLeft => "bottom_left",
+        .BottomRight => "bottom_right",
+    }
+}
+
+priv fn corner_label(corner: flipclock.domain.Corner) -> str {
+    match corner {
+        .TopLeft => "Superior esquerdo",
+        .TopRight => "Superior direito",
+        .BottomLeft => "Inferior esquerdo",
+        .BottomRight => "Inferior direito",
+    }
+}
+
+priv fn scale_key(scale: flipclock.domain.Scale) -> str {
+    match scale {
+        .Small => "small",
+        .Medium => "medium",
+        .Large => "large",
+    }
+}
+
+priv fn scale_label(scale: flipclock.domain.Scale) -> str {
+    match scale {
+        .Small => "Pequeno",
+        .Medium => "Médio",
+        .Large => "Grande",
+    }
+}
+
+priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x040406, 0.82)) })
+    v.stack("settings", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_input() { move event => backdrop_input(move event) }
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let surface = v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(ui.Color.from_rgb(0x141417, 1.0))
+                border_w: 1.0
+                border: .Some(ui.Color.from_rgb(0x2b2b32, 1.0))
+                radius: 10.0
+                pad: ui.Insets.xy(14.0, 12.0)
+            })
+            v.col("card", ui.Box { w: .Fixed { pt: CARD_WIDTH }, h: .Hug, style: surface }) { mut v =>
+                v.describe_dialog()
+                v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseSettings)
+                shortcuts(mut v)
+                head(mut v)
+                toggles(mut v, s)
+                corners(mut v, s.settings)
+                scales(mut v, s.settings)
+                if s.restart_needed() || s.save_failed { v.spacer("notices_gap", .Fill, .Fixed { pt: 6.0 }) }
+                if s.restart_needed() { note(mut v, "restart", "Reinicie o Flipclock para aplicar esta alteração.", "") }
+                if s.save_failed { note(mut v, "save_error", "Não foi possível salvar as configurações.", "") }
+            }
+        }
+    }
+}
+
+priv fn backdrop_input(move event: ui.InputEvent) -> ui.Reply<Msg> {
+    if event.kind is .Down { button: .Left, .. } { return .Send(.CloseSettings) }
+    if event.kind is .Focus { return .Send(.SkipBackdrop(event.mods.shift)) }
+    .Pass
+}
+
+priv fn head(mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { font: ui.Font.sized(TITLE_PT, ui.FACE_USER) })
+    let button = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 4.0
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x2f2f37, 1.0))
+        color: .Some(ui.Color.from_rgb(0x8d8a83, 1.0))
+        bg: .Some(ui.Color.clear())
+        hover_color: .Some(ui.Color.from_rgb(0xf3f0e7, 1.0))
+        font: ui.Font.sized(BODY_PT, ui.FACE_USER)
+    })
+    v.row("head", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("title", "Configurações", title)
+        v.button_styled("close", "Fechar", button, .CloseSettings)
+    }
+}
+
+priv fn toggles(mut v: ui.View<Msg>, s: State) {
+    let now = s.settings
+    toggle(mut v, "format", "Formato de 24 horas", now.format_24h, .Change(flipclock.domain.Settings { format_24h: !now.format_24h, ..now }))
+    toggle(mut v, "seconds", "Mostrar segundos", now.show_seconds, .Change(flipclock.domain.Settings { show_seconds: !now.show_seconds, ..now }))
+    toggle(mut v, "date", "Mostrar data", now.show_date, .Change(flipclock.domain.Settings { show_date: !now.show_date, ..now }))
+    toggle(mut v, "now_playing", "Mostrar o que está tocando", now.show_now_playing, .Change(flipclock.domain.Settings { show_now_playing: !now.show_now_playing, ..now }))
+    hint(mut v, "now_playing_hint", "Só aparece em tela cheia.")
+    if s.pinned_unavailable {
+        hint(mut v, "pinned_off", "Fixar na tela (indisponível)")
+        note(mut v, "layer_shell", "O modo fixado não está disponível neste ambiente.", "O relógio abre em modo janela.")
+    } else {
+        toggle(mut v, "pinned", "Fixar na tela", now.pinned, .Change(flipclock.domain.Settings { pinned: !now.pinned, ..now }))
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Mark { Check, Dot }
+
+priv fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    option(mut v, key, label, .Check, on, move msg)
+}
+
+priv fn option(mut v: ui.View<Msg>, key: str, label: str, mark: Mark, on: bool, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: ROW_HEIGHT } }) { mut v =>
+        let action = v.scope_id().child("action")
+        let hit = v.style(ui.Style {
+            pad: ui.Insets { left: MARK_SIZE + MARK_GAP, top: 6.0, right: 0.0, bottom: 6.0 }
+            bg: .Some(ui.Color.clear())
+            text_align: .Some(.Left)
+            font: ui.Font.sized(BODY_PT, ui.FACE_USER)
+        })
+        v.button_box("action", label, .Fill, .Fill, hit, move msg)
+        match mark {
+            .Check => v.describe_switch(on),
+            .Dot => v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, ""),
+        }
+        v.row("mark", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let shape = v.style(ui.Style {
+                radius: if mark == .Check { 4.0 } else { MARK_SIZE / 2.0 }
+                border_w: 1.5
+                border: .Some(if on { gold() } else { ui.Color.from_rgb(0x6a6a74, 1.0) })
+                bg: .Some(ui.Color.clear())
+                focus_for: action
+            })
+            v.col("shape", ui.Box { w: .Fixed { pt: MARK_SIZE }, h: .Fixed { pt: MARK_SIZE }, align: .Center, justify: .Center, style: shape }) { mut v =>
+                if on { selected_mark(mut v, mark) }
+            }
+        }
+    }
+}
+
+priv fn selected_mark(mut v: ui.View<Msg>, mark: Mark) {
+    match mark {
+        .Dot => {
+            let fill = v.style(ui.Style { radius: DOT_SIZE / 2.0, bg: .Some(gold()) })
+            v.rect("dot", ui.Box { w: .Fixed { pt: DOT_SIZE }, h: .Fixed { pt: DOT_SIZE }, style: fill })
+        }
+        .Check => v.canvas("tick", ui.Size { w: MARK_SIZE, h: MARK_SIZE }) { mut c, _ =>
+            let pen = ui.canvas.StrokeStyle { width: 2.0, ink: gold(), caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(4.0, 8.5), ui.canvas.Pt.new(7.0, 11.5), pen)
+            c.line(ui.canvas.Pt.new(7.0, 11.5), ui.canvas.Pt.new(12.0, 5.0), pen)
+        },
+    }
+}
+
+priv fn gold() -> ui.Color { ui.Color.from_rgb(0xe7c56a, 1.0) }
+
+priv fn corners(mut v: ui.View<Msg>, now: flipclock.domain.Settings) {
+    hint(mut v, "corner_legend", "Canto de ancoragem")
+    corner_pair(mut v, now, "top", .TopLeft, .TopRight)
+    corner_pair(mut v, now, "bottom", .BottomLeft, .BottomRight)
+}
+
+priv fn corner_pair(mut v: ui.View<Msg>, now: flipclock.domain.Settings, key: str, left: flipclock.domain.Corner, right: flipclock.domain.Corner) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: ROW_HEIGHT } }) { mut v =>
+        corner_option(mut v, now, left)
+        corner_option(mut v, now, right)
+    }
+}
+
+priv fn corner_option(mut v: ui.View<Msg>, now: flipclock.domain.Settings, corner: flipclock.domain.Corner) {
+    option(mut v, corner_key(corner), corner_label(corner), .Dot, now.corner == corner, .Change(flipclock.domain.Settings { corner, ..now }))
+}
+
+priv fn scales(mut v: ui.View<Msg>, now: flipclock.domain.Settings) {
+    hint(mut v, "scale_legend", "Tamanho")
+    v.row("scales", ui.Box { w: .Fill, h: .Fixed { pt: ROW_HEIGHT } }) { mut v =>
+        scale_option(mut v, now, .Small)
+        scale_option(mut v, now, .Medium)
+        scale_option(mut v, now, .Large)
+    }
+}
+
+priv fn scale_option(mut v: ui.View<Msg>, now: flipclock.domain.Settings, scale: flipclock.domain.Scale) {
+    option(mut v, scale_key(scale), scale_label(scale), .Dot, now.scale == scale, .Change(flipclock.domain.Settings { scale, ..now }))
+}
+
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str) {
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8d8a83, 1.0))
+        font: ui.Font.sized(BODY_PT, ui.FACE_USER)
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, justify: .Center }) { mut v =>
+        v.text("text", text, ink)
+    }
+}
+
+priv fn note(mut v: ui.View<Msg>, key: str, first: str, second: str) {
+    let surface = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1e1c15, 1.0))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x36301f, 1.0))
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let ink = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xd9cfae, 1.0))
+        font: ui.Font.sized(12.0, ui.FACE_USER)
+    })
+    v.col(key, ui.Box { w: .Fill, style: surface }) { mut v =>
+        v.text("first", first, ink)
+        if !second.is_empty() { v.text("second", second, ink) }
+    }
+}

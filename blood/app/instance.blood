@@ -1,0 +1,51 @@
+namespace flipclock.app
+
+priv const LOCK_FILE: str = "flipclock.lock"
+
+pub enum Claim {
+    Primary(std.os.Fd)
+    Secondary
+    Unguarded
+}
+
+pub service SingleInstance {
+    fn claim() -> Claim;
+    fn release(move claim: Claim);
+}
+
+pub layer SingleInstance.Lock(runtime_dir: Option<str>): SingleInstance needs { std.sys.Fs } {
+    fn claim() -> Claim {
+        take_lock(runtime_dir)
+    }
+
+    fn release(move claim: Claim) {
+        drop_lock(move claim)
+    }
+}
+
+priv fn take_lock(runtime_dir: Option<str>) -> Claim needs { std.sys.Fs } {
+    if runtime_dir is .Some(dir) {
+        try {
+            let fd = std.sys.Fs.open(std.path.join(dir, LOCK_FILE), std.sys.OpenHow.ReadWriteCreate)?
+            std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking) catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Fs.close_quiet(move fd)
+                    fail std.sys.IoError { path, kind }
+                }
+            }
+            .Primary(move fd)
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is std.sys.IoKind.WouldBlock { .Secondary } else { .Unguarded }
+        }
+    } else {
+        .Unguarded
+    }
+}
+
+priv fn drop_lock(move claim: Claim) needs { std.sys.Fs } {
+    match move claim {
+        .Primary(fd) => std.sys.Fs.close_quiet(move fd)
+        .Secondary => {}
+        .Unguarded => {}
+    }
+}

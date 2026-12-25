@@ -1,54 +1,94 @@
-# Manual checklist
+# Checklist manual da versão em Blood
 
-Run on Fedora 44 with COSMIC 1.10 on Wayland, after building the RPM or with `npm run tauri dev`. Automated tests do not cover compositor behavior.
+Para executar no Fedora 44 com COSMIC sobre Wayland, usando o RPM final. Os testes automáticos não cobrem o compositor, o teclado real, a libdbus, a rede nem o pacote. O checklist da versão em Rust está no histórico da `main`.
 
-## Windowed mode
+Marque o que passar. O que falhar vai para as pendências em [`aceite-blood.md`](aceite-blood.md). O que já se sabe que não funciona está em [`limitacoes-blood.md`](limitacoes-blood.md).
 
-- [ ] First launch opens frameless, in Windowed mode, showing HH:MM.
-- [ ] `FLIPCLOCK_DISABLE_LAYER_SHELL=1` starts in Windowed mode and the settings panel shows the pinned-unavailable notice.
-- [ ] The clock keeps the correct minute across a minute rollover, with seconds both hidden and shown.
-- [ ] Suspend for more than 2 seconds and resume: values snap without a cascade of flips.
-- [ ] `Ctrl+,` opens the settings panel; Tab and Shift+Tab reach every control; `Esc` closes it.
-- [ ] 12-hour mode shows two-digit hours and AM/PM; 24-hour hides AM/PM.
-- [ ] Seconds and date toggles add and remove their regions, and the window resizes without clipping.
-- [ ] Date changes at midnight without a flip.
-- [ ] `Ctrl+Q` and the context menu's **Sair** both quit.
-- [ ] Right-click opens the menu; it closes on outside click and on `Esc`.
+Para ver as mensagens de erro, abra pelo terminal com `flipclock`.
 
-## Pinned mode
+## Instalação
 
-- [ ] Pin the clock, confirm the restart notice, restart, and confirm it opens pinned.
-- [ ] Unpin, confirm the restart notice, restart, and confirm it opens windowed.
-- [ ] For each anchor corner, the clock sits 24 px from both edges of that corner.
-- [ ] For each scale preset (Pequeno, Médio, Grande), HH:MM fits; repeat with seconds, date, and 12-hour AM/PM on and confirm nothing clips.
-- [ ] The clock stays above a focused terminal and a focused browser.
-- [ ] Clicking the clock focuses it; clicks beside its rectangle reach the window underneath.
-- [ ] Fullscreen covers the screen, keeps flipping, and `Esc` restores the previous pinned placement.
-- [ ] The context menu and settings panel remain reachable in fullscreen.
-- [ ] A second launch focuses the existing clock and leaves only one instance running.
+- [ ] `sudo dnf install ./blood/dist/flipclock-0.3.0-1.fc44.x86_64.rpm` conclui e substitui o pacote 0.2.0, se ele estiver instalado.
+- [ ] O Flipclock aparece no menu de aplicativos com o ícone e abre por ali.
+- [ ] O app abre sem depender de `~/.local/wgpu-native` (renomeie a pasta, abra e desfaça).
+- [ ] `rpm -ql flipclock` mostra a fonte e as licenças, inclusive a OFL da Roboto Condensed.
 
-## Now playing (fullscreen)
+## Aparência e flip
 
-- [ ] Play a track in Chrome and enter fullscreen: the card appears under the date with `CHROME`, the title and an artist • album line. Leave fullscreen: it disappears immediately. Repeat in Windowed and Pinned mode and confirm it never appears.
-- [ ] Play a track with no album, and one with no artist: no empty separator or blank line is left behind.
-- [ ] Play in Firefox and Zen, then enter fullscreen: the card shows cover, label, title and artist, with no progress row at all.
-- [ ] Play in Chrome and Brave: the bar advances once per second with elapsed and total timestamps. Pause: the bar and both timestamps freeze, and the card stays. Resume: it continues from the reported position.
-- [ ] Play a live stream without a duration: no progress row and no invented total.
-- [ ] On a playlist, use **Faixa anterior** and **Próxima faixa** from the card; they act on the browser. On a single tab, confirm **Próxima faixa** and **Faixa anterior** are absent.
-- [ ] Use play/pause from the card: the icon follows the browser's reported state, not an optimistic toggle. Kill the browser mid-command: the failure is logged once and the card does not change.
-- [ ] Tab through the card in fullscreen: all visible controls are reachable with a visible focus ring. `Esc` still leaves fullscreen; the context menu and settings panel still work.
-- [ ] With two browsers open, start playback in one: it wins the card. Pause both: the most recently active one stays. Close the last browser: the card disappears.
-- [ ] Play Spotify, Rhythmbox or mpv only, with every browser closed: no card appears, even in fullscreen.
-- [ ] A track with a local cover shows it; a track without cover shows the placeholder, never a broken-image icon. Change tracks: the cover is replaced. A remote `http(s)` cover loads.
-- [ ] Enter fullscreen while a track is already playing: the first frame is already populated, not blank.
-- [ ] Turn **Mostrar o que está tocando** off: the card hides immediately. Run `busctl --user monitor` and confirm the app no longer reads MPRIS or polls position; no `Properties.Get`/`GetAll` calls for `org.mpris.MediaPlayer2` appear while it is off.
-- [ ] Turn the toggle back on: the card repopulates without restarting the app.
-- [ ] Restart with the toggle off: it stays off. Delete the key from `settings.json`, restart: the feature is on again.
+- [ ] Os dígitos aparecem em Roboto Condensed Bold, sem aviso de fonte no terminal.
+- [ ] Na virada do minuto, só os dígitos que mudam viram, com a folha caindo, e a aparência é aceitável nos três tamanhos.
+- [ ] Com segundos ligados, eles viram a cada segundo sem engasgo.
+- [ ] Suspenda por mais de 2 segundos e volte: os valores são ajustados sem cascata de flips.
+- [ ] Ligue a redução de movimento (ou desligue as animações) no sistema, reabra e veja os dígitos trocarem sem flip. Anote se o ajuste do COSMIC tem efeito.
+- [ ] À meia-noite a data muda sem flip.
 
-## Packaging
+## Modo janela
 
-- [ ] `npm test`, both `cargo test` commands, and `npm run tauri build` pass.
-- [ ] `sudo dnf install ./src-tauri/target/release/bundle/rpm/Flipclock-0.2.0-1.x86_64.rpm` adds **Flipclock** to the application menu.
-- [ ] Launching from the menu starts the app with the saved settings.
-- [ ] `sudo dnf remove flipclock` removes the app, desktop entry, icons, and license; `~/.config/io.github.enzofagundz.flipclock/` may remain.
-- [ ] No AppImage, deb, or Flatpak artifact exists under `src-tauri/target/release/bundle/`.
+- [ ] A primeira abertura é em modo janela, com a moldura do COSMIC, mostrando HH:MM.
+- [ ] A hora continua certa na virada de minuto e de hora.
+- [ ] O botão do menu aparece com o ponteiro sobre o relógio e some quando o ponteiro sai, sem cobrir os dígitos.
+- [ ] Com Tab, o botão aparece com o foco e Enter abre o menu.
+- [ ] O menu tem Configurações, Fixar, Tela cheia e Sair. Fecha com clique fora e com Esc.
+- [ ] `Ctrl+,` abre as configurações; Tab e Shift+Tab chegam a todos os controles com foco visível; Esc fecha.
+- [ ] 12 horas mostra dois dígitos e AM/PM; 24 horas esconde o AM/PM.
+- [ ] Segundos, data e tamanho valem na hora, sem cortar nada.
+- [ ] F11 entra e sai da tela cheia; Esc sai; o rótulo do menu acompanha.
+- [ ] Em mosaico (tiling), entre e saia da tela cheia algumas vezes e anote se a janela encolhe.
+- [ ] `Ctrl+Q` e **Sair** encerram.
+
+## Modo fixado
+
+- [ ] Fixar mostra o aviso de reinício; ao reabrir, o relógio está fixado.
+- [ ] Soltar mostra o aviso de reinício; ao reabrir, está em modo janela.
+- [ ] Depois de Fixar ou Soltar, o aviso continua ao mudar outra opção e ao reabrir o painel, e some ao desfazer a escolha.
+- [ ] Em cada um dos quatro cantos, o relógio fica a 24 px das duas bordas, e a troca vale na hora.
+- [ ] Pequeno, Médio e Grande, com segundos, data e AM/PM ligados, não cortam nada.
+- [ ] O relógio fica acima de um terminal e de um navegador com foco.
+- [ ] Uma janela maximizada usa a área toda, sem espaço reservado para o relógio.
+- [ ] Cliques logo ao lado do retângulo do relógio chegam à janela de baixo.
+- [ ] Depois de clicar no relógio, `Ctrl+,` e `Ctrl+Q` funcionam.
+- [ ] **Tela cheia** no menu ocupa o monitor e o flip continua. Esc devolve o relógio ao mesmo canto. Repita saindo com F11.
+- [ ] F11 com o relógio fixado não faz nada (limitação conhecida).
+- [ ] O menu e as configurações funcionam na tela cheia.
+- [ ] Se houver um segundo monitor, desconecte aquele em que o relógio está e anote se o app encerra.
+- [ ] `WAYLAND_DEBUG=1 flipclock 2>log` e `grep layer log` mostram a camada overlay (3), a âncora do canto e margens de 24.
+
+## Sem layer-shell e preferências
+
+- [ ] `FLIPCLOCK_DISABLE_LAYER_SHELL=1 flipclock` abre em janela; o menu mostra **Fixar (indisponível)** e o painel explica.
+- [ ] Preferências continuam valendo depois de reabrir.
+- [ ] Com `~/.config/flipclock/preferencias.json` inválido, o app abre com os padrões e avisa no terminal.
+- [ ] Com a pasta `~/.config/flipclock` sem permissão de escrita, mudar uma opção mostra o erro e volta ao valor anterior.
+- [ ] O `~/.config/io.github.enzofagundz.flipclock/settings.json` da versão em Rust não mudou.
+
+## Instância única
+
+- [ ] Abrir de novo pelo terminal avisa que já está em execução e sai; só há um relógio.
+- [ ] Abrir de novo pelo menu do sistema não cria outro relógio (a janela existente não vem para frente, limitação conhecida).
+- [ ] Depois de `kill -9`, o app abre normalmente.
+- [ ] Saia enquanto uma capa remota ainda carrega e abra de novo em seguida: o app abre.
+
+## Now Playing (tela cheia)
+
+- [ ] Toque algo no Chrome e entre em tela cheia: o card já aparece preenchido sob a data, com `CHROME`, título e artista • álbum. Ao sair, some. Em janela e fixado, nunca aparece.
+- [ ] Faixa sem álbum e sem artista não deixa separador nem linha vazia.
+- [ ] Um título muito longo termina em "…" e cabe em uma linha.
+- [ ] No Firefox e no Zen, o card aparece sem a linha de progresso.
+- [ ] No Chrome e no Brave, a barra e os tempos avançam ao tocar, congelam ao pausar e continuam de onde pararam.
+- [ ] Transmissão ao vivo não mostra linha de progresso.
+- [ ] Numa playlist, faixa anterior e próxima agem no navegador. Os controles que o navegador não permite não aparecem.
+- [ ] Tocar e pausar pelo card: o ícone segue o estado do navegador.
+- [ ] Os controles do card são alcançados com Tab, com foco visível.
+- [ ] Com dois navegadores, o que está tocando vence; com os dois pausados, fica o último ativo; ao fechar o último, o card some.
+- [ ] Só com Spotify, Rhythmbox ou mpv, nenhum card aparece.
+- [ ] Capa local aparece; faixa sem capa mostra o espaço reservado; ao trocar de faixa, a capa troca.
+- [ ] Capa remota `https` (servidor com TLS 1.3 e IPv4) aparece depois do espaço reservado, e o relógio não trava enquanto isso.
+- [ ] Desligar **Mostrar o que está tocando** esconde o card. Com `busctl --user monitor`, não há mais chamadas `Properties.GetAll` do Flipclock para `org.mpris.MediaPlayer2`.
+- [ ] Religar traz o card de volta sem reiniciar. Desligado, continua desligado após reabrir.
+- [ ] Matar o navegador durante o uso ou ficar sem rede não derruba o relógio, e o terminal não repete a mesma falha sem parar.
+
+## Remoção
+
+- [ ] `sudo dnf remove flipclock` tira o binário, a entrada do menu, os ícones, a fonte e as licenças.
+- [ ] `~/.config/flipclock/preferencias.json` continua lá.
+- [ ] Para voltar à versão em Rust, instale o RPM 0.2.0 de novo e confira que as configurações antigas estão lá.

@@ -1,0 +1,214 @@
+namespace flipclock.app
+
+priv fn shown(mut w: ui.Scene<Msg>, state: State) -> str {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let drawn = w.slab.v.decl.bytes.view_of()
+    try { std.text.from_utf8_slice(drawn)?.clone() } catch { std.Malformed { .. } => "not utf-8" }
+}
+
+priv fn hit(mut w: ui.Scene<Msg>, mut state: State, key: ui.KeyIn, mods: ui.Mods) {
+    let _ = shown(mut w, state)
+    w.input_with(mut state, .Key { key, mods }, draw, on)
+    let _ = shown(mut w, state)
+}
+
+priv fn ctrl_comma(mut w: ui.Scene<Msg>, mut state: State) {
+    hit(mut w, mut state, .Char { ch: 44 }, ui.Mods { cmd: true })
+}
+
+priv fn scene() -> ui.Scene<Msg> {
+    ui.Scene.open<Msg>(64, 464.0, 440.0)
+}
+
+test "Ctrl+comma opens the settings panel with focus on the first control and Escape closes it" {
+    let w = scene()
+    let state = State {}
+    assert !shown(mut w, state).contains("Configurações")
+
+    ctrl_comma(mut w, mut state)
+
+    let text = shown(mut w, state)
+    for label in ["Configurações", "Fechar", "Formato de 24 horas", "Mostrar segundos", "Mostrar data", "Mostrar o que está tocando", "Só aparece em tela cheia.", "Fixar na tela", "Canto de ancoragem", "Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito", "Tamanho", "Pequeno", "Médio", "Grande"] {
+        assert text.contains(label)
+    }
+    assert w.focused() == control(.Format)
+    assert w.focus_visible()
+
+    hit(mut w, mut state, .Escape, ui.Mods {})
+    assert !shown(mut w, state).contains("Configurações")
+}
+
+priv const BROKEN_PREFS: str = "/cfg/file/preferencias.json"
+
+priv fn activate(mut w: ui.Scene<Msg>, mut state: State, which: Control) {
+    let _ = shown(mut w, state)
+    w.input_with(mut state, .Activate { id: control(which) }, draw, on)
+    let _ = shown(mut w, state)
+}
+
+priv fn click_at(mut w: ui.Scene<Msg>, mut state: State, x: f32, y: f32) {
+    let _ = shown(mut w, state)
+    w.input_with(mut state, .Down { x, y }, draw, on)
+    w.input_with(mut state, .Up { x, y }, draw, on)
+    let _ = shown(mut w, state)
+}
+
+test "every preference is applied at once and saved" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = scene()
+        let state = State { home: .Windowed }
+        turn(mut w, mut state)?
+        ctrl_comma(mut w, mut state)
+
+        for which in [Control.Format, .Seconds, .Date, .NowPlaying, .Corner(.BottomLeft), .Scale(.Large)] {
+            activate(mut w, mut state, which)
+            turn(mut w, mut state)?
+        }
+
+        let want = flipclock.domain.Settings { format_24h: false, show_seconds: true, show_date: true, show_now_playing: false, corner: .BottomLeft, scale: .Large }
+        assert state.settings == want
+        assert SettingsStore.load() == want
+        assert shown(mut w, state).contains("12:00:0001/01/1970AM")
+        assert !shown(mut w, state).contains("Reinicie o Flipclock")
+    }
+}
+
+test "pinning is saved, asks for a restart and leaves the running window alone" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = scene()
+        let state = State { home: .Windowed }
+        ctrl_comma(mut w, mut state)
+
+        activate(mut w, mut state, .Pinned)
+        turn(mut w, mut state)?
+
+        assert SettingsStore.load().pinned
+        assert state.window_mode() == .Windowed
+        assert shown(mut w, state).contains("Reinicie o Flipclock para aplicar esta alteração.")
+
+        activate(mut w, mut state, .Seconds)
+        turn(mut w, mut state)?
+        assert shown(mut w, state).contains("Reinicie o Flipclock")
+
+        activate(mut w, mut state, .Close)
+        ctrl_comma(mut w, mut state)
+        assert shown(mut w, state).contains("Reinicie o Flipclock")
+
+        activate(mut w, mut state, .Pinned)
+        turn(mut w, mut state)?
+        assert !SettingsStore.load().pinned
+        assert !shown(mut w, state).contains("Reinicie o Flipclock")
+    }
+}
+
+test "without layer-shell the panel explains that pinned mode is unavailable and offers no toggle" {
+    let w = scene()
+    let state = State { home: .Windowed, pinned_unavailable: true }
+
+    ctrl_comma(mut w, mut state)
+
+    let text = shown(mut w, state)
+    assert text.contains("O modo fixado não está disponível neste ambiente.")
+    assert text.contains("O relógio abre em modo janela.")
+    assert w.rect_of(control(.Pinned)) is .None
+    activate(mut w, mut state, .Pinned)
+    assert !state.settings.pinned
+}
+
+test "a rejected save restores the previous values and says so" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(BROKEN_PREFS), Players.Silent, Covers.None } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text("/cfg/file", "not a folder")?
+        let w = scene()
+        let state = State { home: .Windowed }
+        turn(mut w, mut state)?
+        ctrl_comma(mut w, mut state)
+
+        activate(mut w, mut state, .Seconds)
+        activate(mut w, mut state, .Pinned)
+        turn(mut w, mut state)?
+
+        assert state.settings == flipclock.domain.Settings {}
+        assert shown(mut w, state).contains("Não foi possível salvar as configurações.")
+        assert !shown(mut w, state).contains("Reinicie o Flipclock")
+        assert shown(mut w, state).starts_with("00:00Configurações")
+    }
+}
+
+test "Tab and Shift+Tab reach every control with visible focus" {
+    let w = scene()
+    let state = State {}
+    ctrl_comma(mut w, mut state)
+    let order = [Control.Format, .Seconds, .Date, .NowPlaying, .Pinned, .Corner(.TopLeft), .Corner(.TopRight), .Corner(.BottomLeft), .Corner(.BottomRight), .Scale(.Small), .Scale(.Medium), .Scale(.Large), .Close]
+
+    for i in 1..order.len() {
+        hit(mut w, mut state, .Tab, ui.Mods {})
+        assert w.focused() == control(order[i])
+        assert w.focus_visible()
+    }
+    hit(mut w, mut state, .Tab, ui.Mods {})
+    assert w.focused() == control(.Format)
+
+    let back = scene()
+    let other = State {}
+    ctrl_comma(mut back, mut other)
+    let backwards = [Control.Close, .Scale(.Large), .Scale(.Medium), .Scale(.Small), .Corner(.BottomRight)]
+    for i in 0..backwards.len() {
+        hit(mut back, mut other, .Tab, ui.Mods { shift: true })
+        assert back.focused() == control(backwards[i])
+    }
+}
+
+test "Enter and Space change the focused control" {
+    let w = scene()
+    let state = State {}
+    ctrl_comma(mut w, mut state)
+
+    hit(mut w, mut state, .Space, ui.Mods {})
+    assert !state.settings.format_24h
+
+    hit(mut w, mut state, .Tab, ui.Mods {})
+    hit(mut w, mut state, .Enter, ui.Mods {})
+    assert state.settings.show_seconds
+}
+
+test "Escape closes the panel before leaving fullscreen" {
+    let w = scene()
+    let state = State { home: .Windowed, fullscreen: true }
+    ctrl_comma(mut w, mut state)
+
+    hit(mut w, mut state, .Escape, ui.Mods {})
+    assert !state.settings_open
+    assert state.fullscreen
+
+    hit(mut w, mut state, .Escape, ui.Mods {})
+    assert !state.fullscreen
+}
+
+test "the close button and a click outside the card close the panel" {
+    let w = scene()
+    let state = State {}
+    ctrl_comma(mut w, mut state)
+
+    activate(mut w, mut state, .Close)
+    assert !state.settings_open
+
+    ctrl_comma(mut w, mut state)
+    click_at(mut w, mut state, 232.0, 80.0)
+    assert state.settings_open
+    click_at(mut w, mut state, 4.0, 4.0)
+    assert !state.settings_open
+}
+
+test "no control of the panel is cut by its window" {
+    let size = PANEL_SIZE
+    for unavailable in [false, true] {
+        let state = State { settings_open: true, pinned_unavailable: unavailable, settings: flipclock.domain.Settings { pinned: true }, home: .Windowed, save_failed: true }
+        let w = ui.Scene.open<Msg>(64, size.width, size.height)
+        let _ = shown(mut w, state)
+        let card = ui.key("root").child("settings").child("center").child("card")
+        let r = w.rect_of(card) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 }
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= size.width && r.y + r.h <= size.height
+    }
+}

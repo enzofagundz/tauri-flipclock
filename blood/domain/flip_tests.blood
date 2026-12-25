@@ -1,0 +1,29 @@
+namespace flipclock.domain
+
+priv fn gap(seconds: i64) -> Option<std.time.Duration> {
+    .Some(std.time.seconds(seconds))
+}
+
+test "only the digits that change flip" {
+    assert flipping_digits("0959", "1000", gap(1), false) == [true, true, true, true]
+    assert flipping_digits("0907", "0908", gap(1), false) == [false, false, false, true]
+    assert flipping_digits("120959", "121000", gap(1), false) == [false, false, true, true, true, true]
+}
+
+test "the first reading is set without flips" {
+    assert flipping_digits("", "0907", .None, false) == [false, false, false, false]
+}
+
+test "cards that were not there before are set without flips" {
+    assert flipping_digits("0907", "090800", gap(1), false) == [false, false, false, true, false, false]
+}
+
+test "a gap of up to two seconds flips, anything else snaps every digit" {
+    assert flipping_digits("09", "10", gap(2), false) == [true, true]
+    assert flipping_digits("09", "10", .Some(std.time.millis(2001)), false) == [false, false]
+    assert flipping_digits("09", "10", gap(-1), false) == [false, false]
+}
+
+test "reduced motion changes digits without flips" {
+    assert flipping_digits("09", "10", gap(1), true) == [false, false]
+}

@@ -1,0 +1,271 @@
+namespace flipclock.app
+
+priv const IDLE_POLL_MS: u64 = 200
+priv const FLIP_POLL_MS: u64 = 8
+priv const DIGIT_ZERO: u8 = '0'
+
+@derive(Eq)
+pub enum Msg {
+    Read(flipclock.domain.Reading, Option<std.time.Duration>, u64),
+    Frame(u64),
+    Change(flipclock.domain.Settings),
+    SaveFailed,
+    Heard(flipclock.domain.PlayersReport),
+    Silenced,
+    Press(str, flipclock.domain.Transport),
+    CoverLoaded(flipclock.domain.Track, Option<flipclock.domain.Cover>),
+    ToggleFullscreen,
+    LeaveFullscreen,
+    OpenSettings,
+    CloseSettings,
+    SkipBackdrop(bool),
+    Quit,
+    Opened(flipclock.domain.WindowChoice),
+    OpenMenu,
+    CloseMenu,
+    SkipMenuBackdrop(bool),
+    TogglePinned,
+    Covered(bool),
+    FocusMenuButton,
+}
+
+pub struct State {
+    pub settings: flipclock.domain.Settings = flipclock.domain.Settings {}
+    pub reading: Option<flipclock.domain.Reading> = .None
+    pub save_requested: bool = false
+    pub pinned_unavailable: bool = false
+    pub home: flipclock.domain.WindowMode = .Pinned
+    pub fullscreen: bool = false
+    pub settings_open: bool = false
+    pub menu_open: bool = false
+    pub covering: bool = false
+    pub focus: ui.Id = ui.Id.none()
+    pub previous: flipclock.domain.Settings = flipclock.domain.Settings {}
+    pub save_failed: bool = false
+    pub reduced_motion: bool = false
+    pub observed: Option<std.time.Timestamp> = .None
+    pub now_ns: u64 = 0
+    pub flips: Vec<flipclock.domain.Flip> = []
+    pub art: flipclock.app.Art = flipclock.app.Art {}
+    pub players: flipclock.domain.NowPlayingState = flipclock.domain.NowPlayingState.new()
+    pub failures: Vec<str> = []
+    pub following: bool = false
+    pub presses: Vec<(str, flipclock.domain.Transport)> = []
+    pub cover: Option<flipclock.domain.Cover> = .None
+    pub cover_source: flipclock.domain.Track = flipclock.domain.Track {}
+    pub cover_serial: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub struct WindowSpec {
+    pub mode: flipclock.domain.WindowMode
+    pub size: flipclock.domain.Size
+    pub corner: flipclock.domain.Corner
+}
+
+pub fn State.start(settings: flipclock.domain.Settings) -> State {
+    let home: flipclock.domain.WindowMode = if settings.pinned { .Pinned } else { .Windowed }
+    State { settings, home }
+}
+
+pub fn State.window_spec(s: State) -> WindowSpec {
+    let mode = s.window_mode()
+    let clock = flipclock.domain.window_size(s.settings)
+    let size = if s.settings_open {
+        flipclock.domain.Size { width: std.num.max(clock.width, PANEL_SIZE.width), height: std.num.max(clock.height, PANEL_SIZE.height) }
+    } else {
+        clock
+    }
+    let corner: flipclock.domain.Corner = if mode == .Pinned { s.settings.corner } else { .TopRight }
+    WindowSpec { mode, size, corner }
+}
+
+pub fn State.restart_needed(s: State) -> bool {
+    !s.pinned_unavailable && s.settings.pinned != (s.home == .Pinned)
+}
+
+pub fn State.needs_reopen(s: State, open: WindowSpec) -> bool {
+    let wanted = s.window_spec()
+    wanted.mode != open.mode || (!s.fullscreen && wanted != open)
+}
+
+pub fn State.remember_focus(mut s: State, focused: ui.Id) {
+    if s.settings_open && is_control(focused) { s.focus = focused }
+}
+
+pub fn State.leaf_half(s: State, flip: flipclock.domain.Flip) -> flipclock.app.Half {
+    let upper = flipclock.domain.leaf_at(flip.progress(s.now_ns)).upper
+    let digit = if upper { flip.from.to_u64() } else { s.digit_at(flip.position) }
+    flipclock.app.Half { digit, upper }
+}
+
+priv fn State.digits(s: State) -> str {
+    if s.reading is .Some(reading) { reading.digits(s.settings.show_seconds) } else { "" }
+}
+
+pub fn State.digit_at(s: State, position: u64) -> u64 {
+    (s.digits().byte(position) - DIGIT_ZERO).to_u64()
+}
+
+pub fn State.card_faces(s: State) -> Vec<flipclock.domain.CardFace> {
+    let faces = look(s.settings.scale)
+    let out: Vec<flipclock.domain.CardFace> = [faces.main]
+    if s.settings.show_seconds { out.push(faces.seconds) }
+    out
+}
+
+pub fn State.wanted_strips(s: State) -> Vec<flipclock.app.Wanted> {
+    let out: Vec<flipclock.app.Wanted> = []
+    let shown = s.digits().len()
+    for flip in s.flips {
+        if flip.position < shown { out.push(flipclock.app.Wanted { position: flip.position, half: s.leaf_half(flip) }) }
+    }
+    out
+}
+
+pub fn State.flip_at(s: State, position: u64) -> Option<flipclock.domain.Flip> {
+    for flip in s.flips {
+        if flip.position == position { return .Some(flip) }
+    }
+    .None
+}
+
+pub fn State.poll_ms(s: State) -> u64 {
+    if s.flips.is_empty() { IDLE_POLL_MS } else { FLIP_POLL_MS }
+}
+
+pub fn State.window_mode(s: State) -> flipclock.domain.WindowMode {
+    if s.fullscreen { .Windowed } else { s.home }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Read(reading, gap, now_ns) => start_flips(mut s, move reading, gap, now_ns),
+        .Frame(now_ns) => {
+            s.now_ns = now_ns
+            let running: Vec<flipclock.domain.Flip> = []
+            for flip in s.flips {
+                if !flip.done(now_ns) { running.push(flip) }
+            }
+            s.flips = move running
+        }
+        .Change(settings) => apply_settings(mut s, settings),
+        .SaveFailed => {
+            s.settings = s.previous
+            s.save_failed = true
+        }
+        .Heard(report) => {
+            s.players.hear(report)
+            s.failures = report.failures.clone()
+        }
+        .Silenced => {
+            s.players = flipclock.domain.NowPlayingState.new()
+            s.failures = []
+            s.presses = []
+            forget_cover(mut s, flipclock.domain.Track {})
+        }
+        .CoverLoaded(source, cover) => {
+            if source == s.cover_source {
+                s.cover = move cover
+                s.cover_serial += 1
+            }
+        }
+        .Press(player, transport) => s.presses.push((move player, transport))
+        .ToggleFullscreen => set_fullscreen(mut s, mut cmds, !s.fullscreen),
+        .LeaveFullscreen => set_fullscreen(mut s, mut cmds, false),
+        .OpenSettings => open_settings(mut s, mut cmds),
+        .TogglePinned => {
+            open_settings(mut s, mut cmds)
+            apply_settings(mut s, flipclock.domain.Settings { pinned: !s.settings.pinned, ..s.settings })
+        }
+        .CloseSettings => s.settings_open = false,
+        .SkipBackdrop(backwards) => cmds.focus(control(if backwards { .Scale(.Large) } else { .Close })),
+        .OpenMenu => {
+            s.menu_open = true
+            cmds.focus(menu_item(.Settings))
+        }
+        .CloseMenu => {
+            s.menu_open = false
+            cmds.after(std.time.millis(1), .FocusMenuButton)
+        }
+        .SkipMenuBackdrop(backwards) => cmds.focus(menu_item(if backwards { .Quit } else { .Settings })),
+        .FocusMenuButton => cmds.focus(menu_button()),
+        .Quit => cmds.quit(),
+        .Covered(covering) => {
+            if covering != s.covering {
+                s.covering = covering
+                s.fullscreen = covering
+            }
+        }
+        .Opened(choice) => {
+            s.covering = false
+            if s.window_mode() == .Pinned && choice.mode == .Windowed { s.home = .Windowed }
+            s.pinned_unavailable = s.pinned_unavailable || choice.pinned_unavailable
+            if s.settings_open { cmds.focus(s.focus) }
+            if s.fullscreen { cmds.fullscreen() }
+        }
+    }
+    move cmds
+}
+
+priv fn start_flips(mut s: State, move reading: flipclock.domain.Reading, gap: Option<std.time.Duration>, now_ns: u64) {
+    let before = s.digits()
+    let after = reading.digits(s.settings.show_seconds)
+    let flipping = flipclock.domain.flipping_digits(before, after, gap, s.reduced_motion)
+    let flips: Vec<flipclock.domain.Flip> = []
+    for i in 0..after.len() {
+        if flipping[i] {
+            flips.push(flipclock.domain.Flip { position: i, from: before.byte(i) - DIGIT_ZERO, started_ns: now_ns })
+        } else if i < before.len() && before.byte(i) == after.byte(i) && s.flip_at(i) is .Some(running) {
+            flips.push(running)
+        }
+    }
+    s.now_ns = now_ns
+    s.flips = move flips
+    s.reading = .Some(move reading)
+}
+
+priv fn apply_settings(mut s: State, settings: flipclock.domain.Settings) {
+    if !s.save_requested { s.previous = s.settings }
+    s.save_failed = false
+    s.settings = settings
+    s.save_requested = true
+}
+
+priv fn open_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.menu_open = false
+    if s.settings_open { return }
+    s.settings_open = true
+    s.save_failed = false
+    s.focus = control(.Format)
+    cmds.focus(s.focus)
+}
+
+priv fn set_fullscreen(mut s: State, mut cmds: ui.Cmds<Msg>, fullscreen: bool) {
+    s.menu_open = false
+    if s.fullscreen == fullscreen { return }
+    s.fullscreen = fullscreen
+    if s.home == .Windowed { cmds.fullscreen() }
+}
+
+pub fn turn(mut w: ui.Scene<Msg>, mut s: State) needs { std.sys.Clock, std.sys.Stdio, SettingsStore, Players, Covers } fails { std.sys.IoError } {
+    if s.save_requested {
+        s.save_requested = false
+        try { SettingsStore.save(s.settings)? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("flipclock: não foi possível salvar as preferências; o arquivo anterior foi mantido")
+                ui.dispatch_with(mut w, mut s, .SaveFailed, draw, on)
+            }
+        }
+    }
+    hear_players(mut w, mut s)
+    load_cover(mut w, mut s)
+    let wall = std.sys.Clock.wall()
+    let now_ns = std.sys.Clock.now()
+    let gap: Option<std.time.Duration> = if s.observed is .Some(last) { .Some(std.time.between(last, wall)) } else { .None }
+    s.observed = .Some(wall)
+    if !s.flips.is_empty() { ui.dispatch_with(mut w, mut s, .Frame(now_ns), draw, on) }
+    let now = flipclock.domain.Reading.at(std.time.local(wall)?, s.settings)
+    if s.reading is .Some(shown) && shown == now { return }
+    ui.dispatch_with(mut w, mut s, .Read(move now, gap, now_ns), draw, on)
+}

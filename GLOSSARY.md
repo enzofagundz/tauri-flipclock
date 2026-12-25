@@ -20,8 +20,9 @@ and the one every control command addresses.
 The D-Bus specification browsers implement to publish their media session:
 `org.mpris.MediaPlayer2` for identity, and
 `org.mpris.MediaPlayer2.Player` for playback status, metadata, position,
-capabilities and commands. Flipclock reads it through the `dbus` crate and never
-uses `playerctl` or another subprocess.
+capabilities and commands. Flipclock reads it through libdbus, over an FFI shim
+in the Blood version and the `dbus` crate in the Rust one, and never uses
+`playerctl` or another subprocess.
 
 ## Browser
 
@@ -32,7 +33,6 @@ the bus-name token.
 
 ## Cover art
 
-The artwork of the current track. A local file is served by the shell as raw
-bytes with a MIME type sniffed from the content; a remote URL is loaded by the
-webview. A missing or unusable cover becomes the placeholder, never a broken
-image.
+The artwork of the current track, taken from a local file or downloaded from an
+`http` or `https` URL. A missing, unusable or not yet downloaded cover becomes
+the placeholder, never a broken image.

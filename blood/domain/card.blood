@@ -1,0 +1,45 @@
+namespace flipclock.domain
+
+@derive(Copy, Eq)
+pub struct CardFace {
+    pub width: f32
+    pub height: f32
+    pub digit_pt: f32
+    pub radius: f32
+}
+
+priv fn over(base: f32, ink: f32, alpha: f32) -> f32 {
+    base + (ink - base) * alpha
+}
+
+priv fn corner_alpha(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let cx = std.f32.clamp(x, radius, w - radius)
+    let cy = std.f32.clamp(y, radius, h - radius)
+    std.f32.clamp(radius - std.f32.hypot(x - cx, y - cy) + 0.5, 0.0, 1.0)
+}
+
+pub fn card_pixels(coverage: [u8], w: u64, h: u64, radius: f32, scale: f32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let half = h / 2
+    let seam = std.num.max((2.0 * scale + 0.5).to_u64(), 1)
+    let shadow_drop = (2.0 * scale + 0.5).to_u64()
+    for y in 0..h {
+        let upper = y < half
+        let t = if upper { y.to_f32() / half.to_f32() } else { (y - half).to_f32() / (h - half).to_f32() }
+        let from: [f32; 3] = if upper { [49.0, 49.0, 55.0] } else { [25.0, 26.0, 30.0] }
+        let to: [f32; 3] = if upper { [35.0, 35.0, 41.0] } else { [13.0, 14.0, 17.0] }
+        for x in 0..w {
+            let ink = coverage[y * w + x].to_f32() / 255.0
+            let shadow = if y >= shadow_drop { coverage[(y - shadow_drop) * w + x].to_f32() / 255.0 } else { 0.0 }
+            let digit: [f32; 3] = [243.0, 240.0, 231.0]
+            for c in 0..3 {
+                let value = over(over(over(from[c], to[c], t), 0.0, shadow * 0.45), digit[c], ink)
+                let seamed = if upper && y + seam >= half { over(value, 0.0, 0.95) } else { value }
+                out.push((seamed + 0.5).to_u64().to_u8())
+            }
+            let alpha = corner_alpha(x.to_f32() + 0.5, y.to_f32() + 0.5, w.to_f32(), h.to_f32(), radius)
+            out.push((alpha * 255.0 + 0.5).to_u64().to_u8())
+        }
+    }
+    out
+}

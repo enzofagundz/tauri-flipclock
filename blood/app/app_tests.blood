@@ -1,0 +1,248 @@
+namespace flipclock.app
+
+priv const PREFS: str = "/cfg/preferencias.json"
+
+priv fn screen_text(mut w: ui.Scene<Msg>, state: State) -> str {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+    let drawn = w.slab.v.decl.bytes.view_of()
+    try { std.text.from_utf8_slice(drawn)?.clone() } catch { std.Malformed { .. } => "not utf-8" }
+}
+
+priv fn advance(hours: u64, minutes: u64, seconds: u64) needs { std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.seconds((hours * 3600 + minutes * 60 + seconds).to_i64()))
+}
+
+test "a tick shows the local time as HH:MM and follows the minute rollover" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        let state = State {}
+        advance(9, 7, 59)
+
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "09:07"
+
+        advance(0, 0, 1)
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "09:08"
+    }
+}
+
+test "12-hour preference shows two digits and PM" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        let state = State { settings: flipclock.domain.Settings { format_24h: false } }
+        advance(13, 5, 0)
+
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "01:05PM"
+    }
+}
+
+test "seconds and date appear when preferred and the date changes at midnight" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 632.0, 204.0)
+        let state = State { settings: flipclock.domain.Settings { show_seconds: true, show_date: true } }
+        advance(23, 59, 59)
+
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "23:59:5901/01/1970"
+
+        advance(0, 0, 1)
+        turn(mut w, mut state)?
+        assert screen_text(mut w, state) == "00:00:0002/01/1970"
+    }
+}
+
+test "a changed preference is applied at once and saved" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        let state = State {}
+        advance(9, 7, 0)
+        turn(mut w, mut state)?
+        let changed = flipclock.domain.Settings { show_seconds: true }
+
+        ui.dispatch_with(mut w, mut state, .Change(changed), draw, on)
+        turn(mut w, mut state)?
+
+        assert screen_text(mut w, state) == "09:07:00"
+        assert SettingsStore.load() == changed
+    }
+}
+
+test "a preference that cannot be saved is rolled back and the clock keeps running" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File("/cfg/file/preferencias.json"), Players.Silent, Covers.None } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text("/cfg/file", "not a folder")?
+        let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+        let state = State {}
+
+        ui.dispatch_with(mut w, mut state, .Change(flipclock.domain.Settings { show_seconds: true }), draw, on)
+        turn(mut w, mut state)?
+        advance(0, 0, 1)
+        turn(mut w, mut state)?
+
+        assert screen_text(mut w, state) == "00:00"
+        assert SettingsStore.load() == flipclock.domain.Settings {}
+    }
+}
+
+priv fn inside(inner: ui.Rect, outer: ui.Rect) -> bool {
+    inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.w <= outer.x + outer.w + 0.5 && inner.y + inner.h <= outer.y + outer.h + 0.5
+}
+
+priv fn overlaps(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+priv fn rect(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    w.rect_of(id) ?? ui.Rect { x: -1000.0, y: -1000.0, w: 0.0, h: 0.0 }
+}
+
+priv fn cut_content(scale: flipclock.domain.Scale, show_seconds: bool, show_date: bool, format_24h: bool) -> str {
+    let settings = flipclock.domain.Settings { scale, show_seconds, show_date, format_24h }
+    let size = flipclock.domain.window_size(settings)
+    let state = State { settings }
+    let last = try { std.time.parse_rfc3339("2026-12-31T23:59:59Z")? } catch { std.Malformed { .. } => return "stamp" }
+    state.reading = .Some(flipclock.domain.Reading.at(std.time.utc(last), state.settings))
+    let w = ui.Scene.open<Msg>(64, size.width, size.height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+
+    let panel = ui.key("root").child("face").child("panel")
+    let clock = panel.child("content").child("clock")
+    let window = ui.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    let card = flipclock.domain.card_size(scale)
+    let small = flipclock.domain.seconds_card_size(scale)
+    let pairs: u64 = if show_seconds { 3 } else { 2 }
+    let meridiem = panel.child("corner").child("meridiem")
+    for i in 0..pairs {
+        let key = if i == 0 { "hour" } else if i == 1 { "minute" } else { "second" }
+        let want = if i == 2 { small } else { card }
+        for digit in 0..2 {
+            let id = clock.child(key).child(if digit == 0 { "tens" } else { "ones" })
+            let r = rect(w, id)
+            if r.w != want.width || r.h != want.height || !inside(r, window) { return "$key card" }
+            if !inside(rect(w, id.child("digit")), r) { return "$key digit" }
+            if !format_24h && overlaps(rect(w, meridiem), r) { return "meridiem over $key" }
+        }
+    }
+    if show_date && !inside(rect(w, panel.child("content").child("date").child("day")), window) { return "date" }
+    if !format_24h && !(inside(rect(w, meridiem), window) && inside(rect(w, meridiem.child("label")), window)) { return "meridiem" }
+    ""
+}
+
+test "no scale and preference combination cuts content" {
+    for scale_ix in 0..3 {
+        for flags in 0..8 {
+            let scale = if scale_ix == 0 { flipclock.domain.Scale.Small } else if scale_ix == 1 { flipclock.domain.Scale.Medium } else { flipclock.domain.Scale.Large }
+            assert cut_content(scale, flags % 2 == 1, flags / 2 % 2 == 1, flags / 4 == 1) == ""
+        }
+    }
+}
+
+priv fn frame(mut w: ui.Scene<Msg>, state: State, mut sh: ui.FakeShell) {
+    let _ = w.step_with(state, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut state: State, mut sh: ui.FakeShell, key: ui.KeyIn) {
+    frame(mut w, state, mut sh)
+    w.input_with(mut state, .Key { key, mods: ui.Mods {} }, draw, on)
+    frame(mut w, state, mut sh)
+}
+
+test "in windowed mode the F11 binding, for shells that deliver the key, toggles fullscreen on the same window" {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    let sh = ui.FakeShell {}
+    let state = State { home: .Windowed }
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    assert sh.fullscreens == 1
+    assert state.window_mode() == .Windowed
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    assert sh.fullscreens == 2
+    assert state.window_mode() == .Windowed
+}
+
+priv const PINNED: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Pinned, pinned_unavailable: false }
+priv const WINDOWED: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: false }
+priv const NO_LAYER_SHELL: flipclock.domain.WindowChoice = flipclock.domain.WindowChoice { mode: .Windowed, pinned_unavailable: true }
+
+priv fn open(mut state: State, mut sh: ui.FakeShell, choice: flipclock.domain.WindowChoice) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    ui.dispatch_with(mut w, mut state, .Opened(choice), draw, on)
+    frame(mut w, state, mut sh)
+    w
+}
+
+test "Escape leaves fullscreen and does nothing outside it" {
+    let w = ui.Scene.open<Msg>(64, 464.0, 168.0)
+    let sh = ui.FakeShell {}
+    let state = State { home: .Windowed }
+
+    press(mut w, mut state, mut sh, .Escape)
+    assert sh.fullscreens == 0
+
+    press(mut w, mut state, mut sh, .F { n: 11 })
+    press(mut w, mut state, mut sh, .Escape)
+    assert sh.fullscreens == 2
+    assert !state.fullscreen
+}
+
+priv fn deliver(mut w: ui.Scene<Msg>, mut state: State, mut sh: ui.FakeShell, move msg: Msg) {
+    ui.dispatch_with(mut w, mut state, move msg, draw, on)
+    frame(mut w, state, mut sh)
+}
+
+test "in pinned mode Tela cheia swaps the pinned surface for a fullscreen window and Escape, or the shell leaving fullscreen, swaps back" {
+    let sh = ui.FakeShell {}
+    let state = State {}
+
+    for by_shell in [false, true] {
+        let pinned = open(mut state, mut sh, PINNED)
+        let before = sh.fullscreens
+        deliver(mut pinned, mut state, mut sh, .ToggleFullscreen)
+        assert state.window_mode() == .Windowed
+        assert sh.fullscreens == before
+
+        let full = open(mut state, mut sh, WINDOWED)
+        assert sh.fullscreens == before + 1
+        if by_shell {
+            deliver(mut full, mut state, mut sh, .Covered(true))
+            deliver(mut full, mut state, mut sh, .Covered(false))
+        } else {
+            press(mut full, mut state, mut sh, .Escape)
+        }
+        assert state.window_mode() == .Pinned
+        assert sh.fullscreens == before + 1
+    }
+}
+
+test "losing layer-shell on reopen leaves the clock in windowed mode and reports it" {
+    let sh = ui.FakeShell {}
+    let state = State {}
+
+    let _ = open(mut state, mut sh, NO_LAYER_SHELL)
+
+    assert state.window_mode() == .Windowed
+    assert state.pinned_unavailable
+    assert sh.fullscreens == 0
+}
+
+test "the clock keeps following the time across a window swap" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture, SettingsStore.File(PREFS), Players.Silent, Covers.None } {
+        let sh = ui.FakeShell {}
+        let state = State {}
+        std.sys.Clock.Test.advance(std.time.seconds(9 * 3600 + 7 * 60 + 59))
+        let pinned = open(mut state, mut sh, PINNED)
+        turn(mut pinned, mut state)?
+        deliver(mut pinned, mut state, mut sh, .ToggleFullscreen)
+
+        let full = open(mut state, mut sh, WINDOWED)
+        assert screen_text(mut full, state) == "09:07"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        turn(mut full, mut state)?
+        assert screen_text(mut full, state) == "09:08"
+    }
+}
